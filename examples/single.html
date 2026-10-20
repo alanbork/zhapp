@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>zhapp single-file example</title>
+<style>
+  body { max-width: 42rem; margin: 3rem auto; padding: 0 1rem;
+         font: 16px/1.5 system-ui, sans-serif; color: #203040; }
+  code { background: #eef3f7; padding: .15rem .3rem; }
+</style>
+<h1>zhapp single-file example</h1>
+<p>This page is served directly from <code>examples/single.html</code>.</p>
+<p>Use it to exercise development mode without creating a ZIP archive.</p>
+<script>
+  (() => {
+    'use strict';
+    const timeout = value => {
+      const seconds = Number(value);
+      return Number.isFinite(seconds) && seconds > 0 ? seconds : 60 * 60;
+    };
+    const metadata = new URLSearchParams((location.hash || '').slice(1));
+    const seconds = timeout(metadata.get('zhapp_idle_timeout') || metadata.get('zhapp_idle_seconds'));
+    if (typeof fetch === 'function' && typeof setInterval === 'function') {
+      setInterval(() => {
+        fetch('/__zhapp/ping', {
+          method: 'GET', mode: 'same-origin', credentials: 'omit', redirect: 'error',
+          cache: 'no-store', referrerPolicy: 'no-referrer'
+        }).catch(() => {});
+      }, seconds * 500);
+    }
+  })();
+</script>

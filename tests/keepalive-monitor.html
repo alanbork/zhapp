@@ -1,0 +1,210 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zhapp keep-alive monitor</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+  body { max-width: 58rem; margin: 3rem auto; padding: 0 1rem; }
+  #status { padding: 1rem; border: 2px solid #718096; border-radius: .5rem; }
+  #status.ok { border-color: #238636; }
+  #status.error { border-color: #d1242f; color: #d1242f; }
+  #status.pending { border-color: #b7791f; }
+  #metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: .5rem 1rem; margin: 1rem 0; }
+  #metrics div { padding: .5rem .75rem; background: rgba(127, 127, 127, .12); border-radius: .35rem; }
+  #metrics strong { display: block; font-size: .8rem; opacity: .75; }
+  #events { max-height: 22rem; overflow: auto; padding-left: 2rem; border: 1px solid #718096; border-radius: .35rem; }
+  #events li { padding: .25rem .5rem; font-family: ui-monospace, Consolas, monospace; font-size: .85rem; }
+  #events li.ok { color: #238636; }
+  #events li.error { color: #d1242f; }
+  .note { opacity: .8; }
+  code { font-family: ui-monospace, Consolas, monospace; }
+</style>
+<h1>zhapp keep-alive monitor</h1>
+<p>This page keeps the native server alive and records every keep-alive attempt.
+  It deliberately uses a conservative cadence so browser timer throttling is
+  visible instead of being mistaken for a healthy test.</p>
+<p id="status" class="pending" role="status" aria-live="polite">Starting monitor…</p>
+<section id="metrics" aria-label="Keep-alive test details">
+  <div><strong>Idle timeout</strong><span id="idle-timeout">—</span></div>
+  <div><strong>Configured cadence</strong><span id="cadence">—</span></div>
+  <div><strong>Request timeout</strong><span id="request-timeout">—</span></div>
+  <div><strong>Attempts / successes / failures</strong><span id="counts">0 total / 0 successes / 0 failures</span></div>
+  <div><strong>Last attempt</strong><span id="last-attempt">—</span></div>
+  <div><strong>Last successful ping</strong><span id="last-success">—</span></div>
+  <div><strong>First unsuccessful attempt</strong><span id="first-failure">—</span></div>
+  <div><strong>Next attempt target</strong><span id="next-attempt">—</span></div>
+  <div><strong>Tab visibility</strong><span id="visibility">—</span></div>
+</section>
+<p class="note">The event log is the source of truth: it keeps one complete row for
+  every attempt, including the scheduled time, actual start and finish, result,
+  latency, and browser lateness. Rows are not discarded. A stalled request is
+  failed after its request timeout, so it cannot hide a dead server.</p>
+<h2>Event log</h2>
+<ol id="events" aria-live="polite"></ol>
+<script>
+  (() => {
+    'use strict';
+    const DEFAULT_IDLE_SECONDS = 5 * 60;
+    const DEFAULT_MAX_INTERVAL_SECONDS = 30;
+    const DEFAULT_REQUEST_TIMEOUT_SECONDS = 10;
+    const MAX_CONSECUTIVE_FAILURES = 10;
+    const PING_PATH = '/__zhapp/ping';
+    const status = document.getElementById('status');
+    const idleTimeout = document.getElementById('idle-timeout');
+    const cadence = document.getElementById('cadence');
+    const requestTimeout = document.getElementById('request-timeout');
+    const counts = document.getElementById('counts');
+    const lastAttempt = document.getElementById('last-attempt');
+    const lastSuccess = document.getElementById('last-success');
+    const firstFailure = document.getElementById('first-failure');
+    const nextAttempt = document.getElementById('next-attempt');
+    const visibility = document.getElementById('visibility');
+    const events = document.getElementById('events');
+    const params = new URLSearchParams((location.hash || '').slice(1));
+    const positiveNumber = (value, fallback) => {
+      const number = Number(value);
+      return Number.isFinite(number) && number > 0 ? number : fallback;
+    };
+    const idleSeconds = positiveNumber(params.get('zhapp_idle_timeout'), DEFAULT_IDLE_SECONDS);
+    // A half-timeout schedule is unsafe for a background tab: one delayed
+    // timer can consume the entire remaining idle budget. Keep the default at
+    // 30 seconds, while allowing a short test cadence through the hash.
+    const intervalSeconds = positiveNumber(
+      params.get('zhapp_ping_interval'),
+      Math.min(DEFAULT_MAX_INTERVAL_SECONDS, idleSeconds / 2));
+    const requestTimeoutSeconds = positiveNumber(
+      params.get('zhapp_ping_timeout'), DEFAULT_REQUEST_TIMEOUT_SECONDS);
+    const intervalMs = intervalSeconds * 1000;
+    const requestTimeoutMs = requestTimeoutSeconds * 1000;
+    let attemptCount = 0;
+    let successCount = 0;
+    let failureCount = 0;
+    let consecutiveFailureCount = 0;
+    let nextTimer = null;
+    let nextTargetMs = null;
+
+    function clock(ms) {
+      return new Date(ms).toLocaleTimeString();
+    }
+
+    function elapsed(ms) {
+      return `${(ms / 1000).toFixed(1)}s`;
+    }
+
+    function render(message, state) {
+      status.textContent = message;
+      status.className = state || 'ok';
+    }
+
+    function updateMetrics() {
+      counts.textContent = `${attemptCount} total / ${successCount} successes / ${failureCount} failures`;
+      visibility.textContent = document.visibilityState || 'unknown';
+      nextAttempt.textContent = nextTargetMs === null ? '—' : clock(nextTargetMs);
+    }
+
+    function log(message, state) {
+      const item = document.createElement('li');
+      item.textContent = message;
+      if (state) item.className = state;
+      events.appendChild(item);
+      events.scrollTop = events.scrollHeight;
+      return item;
+    }
+
+    function attemptDetails(startedMs, finishedMs, scheduledForMs, lateMs) {
+      return `started ${clock(startedMs)}; finished ${clock(finishedMs)}; ` +
+        `scheduled ${clock(scheduledForMs)}; browser late by ${elapsed(lateMs)}`;
+    }
+
+    function scheduleNext(previousTargetMs) {
+      const now = Date.now();
+      nextTargetMs = previousTargetMs + intervalMs;
+      // Do not burst a backlog of browser timers after the tab wakes up. The
+      // late attempt is logged, then the next target starts a fresh cadence.
+      if (nextTargetMs <= now) nextTargetMs = now + intervalMs;
+      updateMetrics();
+      nextTimer = setTimeout(() => {
+        nextTimer = null;
+        ping(nextTargetMs);
+      }, Math.max(0, nextTargetMs - now));
+    }
+
+    async function ping(scheduledForMs) {
+      const startedMs = Date.now();
+      const number = ++attemptCount;
+      const lateMs = Math.max(0, startedMs - scheduledForMs);
+      const attemptLog = log(`#${number} PENDING — started ${clock(startedMs)}; ` +
+        `scheduled ${clock(scheduledForMs)}; browser late by ${elapsed(lateMs)}`, 'pending');
+      lastAttempt.textContent = `#${number} PENDING — started ${clock(startedMs)}; ` +
+        `scheduled ${clock(scheduledForMs)}; browser late by ${elapsed(lateMs)}`;
+      updateMetrics();
+      render(`Ping #${number} in progress…`, 'pending');
+      const controller = new AbortController();
+      const abortTimer = setTimeout(() => controller.abort(), requestTimeoutMs);
+      try {
+        const response = await fetch(PING_PATH, {
+          method: 'GET', mode: 'same-origin', credentials: 'omit',
+          redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
+          signal: controller.signal
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const finishedMs = Date.now();
+        const latencyMs = Math.max(0, finishedMs - startedMs);
+        successCount++;
+        consecutiveFailureCount = 0;
+        lastSuccess.textContent = `#${number} ${clock(finishedMs)} (${elapsed(latencyMs)})`;
+        attemptLog.textContent = `#${number} OK — ${attemptDetails(startedMs, finishedMs, scheduledForMs, lateMs)}; ` +
+          `HTTP ${response.status}; response time ${elapsed(latencyMs)}`;
+        attemptLog.className = 'ok';
+        lastAttempt.textContent = attemptLog.textContent;
+        render(`Ping #${number} OK at ${clock(finishedMs)}.`, 'ok');
+      } catch (error) {
+        const finishedMs = Date.now();
+        const timedOut = error && error.name === 'AbortError';
+        const reason = timedOut ? `request timeout after ${requestTimeoutSeconds}s` :
+          (error && error.message ? error.message : 'request failed');
+        const latencyMs = Math.max(0, finishedMs - startedMs);
+        failureCount++;
+        consecutiveFailureCount++;
+        if (!firstFailure.textContent || firstFailure.textContent === '—') {
+          firstFailure.textContent = `#${number} — started ${clock(startedMs)}; ` +
+            `browser late by ${elapsed(lateMs)}; response time ${elapsed(latencyMs)}; ${reason}`;
+        }
+        attemptLog.textContent = `#${number} FAIL — ${attemptDetails(startedMs, finishedMs, scheduledForMs, lateMs)}; ` +
+          `response time ${elapsed(latencyMs)}; ${reason}`;
+        attemptLog.className = 'error';
+        lastAttempt.textContent = attemptLog.textContent;
+        const stopped = consecutiveFailureCount >= MAX_CONSECUTIVE_FAILURES;
+        render(`PING DOWN on attempt #${number} — ${reason}.` +
+          (stopped ? ` Stopped after ${MAX_CONSECUTIVE_FAILURES} consecutive failures.` : ''), 'error');
+        if (stopped) {
+          log(`STOPPED ${clock(finishedMs)} — ${MAX_CONSECUTIVE_FAILURES} consecutive failures; ` +
+            'no further attempts scheduled', 'error');
+        }
+      } finally {
+        clearTimeout(abortTimer);
+        if (consecutiveFailureCount >= MAX_CONSECUTIVE_FAILURES) {
+          nextTargetMs = null;
+          updateMetrics();
+        } else {
+          scheduleNext(scheduledForMs);
+        }
+      }
+    }
+
+    idleTimeout.textContent = `${idleSeconds}s`;
+    cadence.textContent = `${intervalSeconds}s (target)`;
+    requestTimeout.textContent = `${requestTimeoutSeconds}s per request`;
+    render(`Monitor armed: ${idleSeconds}s idle timeout; first ping starting now.`, 'pending');
+    log(`ARMED ${clock(Date.now())} — /__zhapp/ping every ${intervalSeconds}s; ` +
+      `each request limited to ${requestTimeoutSeconds}s`);
+    updateMetrics();
+    if (document.addEventListener) {
+      document.addEventListener('visibilitychange', () => {
+        updateMetrics();
+        log(`VISIBILITY ${clock(Date.now())} — ${document.visibilityState || 'unknown'}`);
+      });
+    }
+    ping(Date.now());
+  })();
+</script>

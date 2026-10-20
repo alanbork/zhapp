@@ -1,0 +1,39 @@
+# WDK 7.1 build description for the native Win32 zhapp GUI.
+#
+# Keep this in the legacy SOURCES format: build.exe consumes these variables
+# and makefile.def supplies the compiler/linker rules.  The project remains
+# C++03-compatible because the available WDK toolchain is intentionally old.
+
+TARGETNAME=zhapp
+TARGETTYPE=PROGRAM
+UMTYPE=windows
+# build.exe compares this token case-sensitively; lowercase selects the
+# WinMainCRTStartup entry stub in the WDK GUI rules.
+UMENTRY=winmain
+USE_MSVCRT=1
+
+# zhapp does not expose ZIP timestamps.  Disabling miniz's optional time
+# helpers avoids the old CRT's localtime_s/utime surface and keeps the C
+# translation unit warning-clean under /W3 /WX.  The server supplies its own
+# Windows file callback, so miniz's stdio archive helpers are unnecessary too.
+C_DEFINES=$(C_DEFINES) -DMINIZ_NO_TIME -DMINIZ_NO_STDIO
+
+# The application is split into a small GUI/server entry point, the
+# permission-controlled filesystem gateway, and the ZIP adapter.  miniz is compiled as C because
+# its upstream release is plain C.
+SOURCES=zhapp.cpp \
+    zip_archive.cpp \
+    fs_gateway.cpp \
+    miniz.c \
+    zhapp.rc
+
+# These import libraries cover the Win32 GUI process, shell/browser launching,
+# and the Winsock2 API expected by the eventual server implementation.
+TARGETLIBS=\
+    $(SDK_LIB_PATH)\kernel32.lib \
+    $(SDK_LIB_PATH)\user32.lib \
+    $(SDK_LIB_PATH)\shell32.lib \
+    $(SDK_LIB_PATH)\ole32.lib \
+    $(SDK_LIB_PATH)\comdlg32.lib \
+    $(SDK_LIB_PATH)\advapi32.lib \
+    $(SDK_LIB_PATH)\ws2_32.lib

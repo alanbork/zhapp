@@ -1,0 +1,5 @@
+# The API demo intentionally accepts paths outside its own folder so it can
+# exercise the complete authenticated filesystem gateway.
+read=true
+write=true
+scope=all_fixed_local_drives

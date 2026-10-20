@@ -1,0 +1,555 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <base href="/">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Photo organizer · zhapp</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; background: #f4f6f8; color: #202b3c; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    header { padding: 1.2rem 1.4rem; background: #fff; border-bottom: 1px solid #dbe1e8; }
+    h1 { margin: 0 0 .3rem; font-size: 1.3rem; }
+    h2 { margin: 0; font-size: 1rem; }
+    p { margin: .4rem 0; }
+    .muted, .hint { color: #526277; font-size: .88rem; }
+    form { display: flex; gap: .6rem; flex-wrap: wrap; align-items: end; margin-top: 1rem; }
+    label { flex: 1 1 20rem; font-size: .85rem; font-weight: 600; }
+    input { display: block; width: 100%; margin-top: .35rem; font-family: ui-monospace, monospace; }
+    input, button { font-size: 1rem; padding: .65rem .8rem; border: 1px solid #b6c2d1; border-radius: 6px; background: #fff; color: inherit; }
+    button { cursor: pointer; }
+    button:hover { background: #edf3fb; }
+    button:disabled { cursor: default; opacity: .5; }
+    :focus-visible { outline: 3px solid #397acb; outline-offset: 2px; }
+    #open { background: #235fac; color: white; border-color: #235fac; }
+    .notice { padding: .8rem 1.4rem; border-bottom: 1px solid #dbe1e8; overflow-wrap: anywhere; }
+    .error { color: #a62530; background: #fff0f0; }
+    [hidden] { display: none !important; }
+    main { display: grid; grid-template-columns: minmax(15rem, 24%) minmax(0, 1fr); min-height: calc(100vh - 190px); }
+    aside { background: #fff; border-right: 1px solid #dbe1e8; min-width: 0; }
+    .pane-heading { padding: .9rem 1rem; border-bottom: 1px solid #dbe1e8; }
+    #directory-status { margin-top: .3rem; }
+    .sidebar-section { padding: .7rem; border-bottom: 1px solid #dbe1e8; }
+    .sidebar-section h3 { margin: 0 0 .45rem; font-size: .82rem; text-transform: uppercase; letter-spacing: .04em; }
+    #folders, #photos { list-style: none; margin: 0; padding: 0; }
+    #folders button, #photos button { display: flex; gap: .5rem; width: 100%; padding: .55rem; text-align: left; border-color: transparent; }
+    #folders button[aria-current="true"], #photos button[aria-pressed="true"] { background: #e4eefc; border-color: #86aade; }
+    .side-name { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .side-meta { color: #526277; font-size: .75rem; white-space: nowrap; align-self: center; }
+    #workspace { min-width: 0; padding: 1rem; }
+    .workspace-heading { display: flex; gap: 1rem; align-items: start; justify-content: space-between; flex-wrap: wrap; }
+    #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: .9rem; margin-top: 1rem; }
+    .photo-card { min-width: 0; padding: .55rem; text-align: left; }
+    .photo-card[aria-pressed="true"] { border-color: #397acb; box-shadow: 0 0 0 2px #86aade; }
+    .photo-card img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #e9edf2; border-radius: 4px; }
+    .photo-card img[hidden] { display: none; }
+    .photo-card .placeholder { display: grid; place-items: center; width: 100%; aspect-ratio: 4 / 3; color: #526277; background: #e9edf2; border-radius: 4px; }
+    .photo-name { display: block; margin-top: .55rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .photo-meta { display: block; margin-top: .2rem; color: #526277; font-size: .78rem; overflow-wrap: anywhere; }
+    #empty { padding: 3rem 1rem; text-align: center; color: #526277; }
+    #selection { margin-top: 1rem; padding: 1rem; border: 1px solid #dbe1e8; border-radius: 8px; background: rgba(255,255,255,.55); }
+    #selection h2 { overflow-wrap: anywhere; white-space: pre-wrap; }
+    #selection img { display: block; max-width: min(100%, 42rem); max-height: 55vh; margin: 1rem auto 0; object-fit: contain; }
+    #selection-meta { margin-top: .35rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .actions { display: flex; gap: .55rem; flex-wrap: wrap; margin-top: .8rem; }
+    #recycle { color: #a62530; }
+    @media (max-width: 700px) {
+      header { padding: 1rem; }
+      main { grid-template-columns: 1fr; }
+      aside { border-right: 0; border-bottom: 1px solid #dbe1e8; }
+      .sidebar-section { max-height: 25vh; overflow: auto; }
+      #workspace { padding: .8rem; }
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { background: #131b27; color: #e0e7ef; }
+      header, aside, input, button, #selection { background: #1b2635; }
+      header, aside, .pane-heading, .notice, .sidebar-section, #selection { border-color: #38485d; }
+      input, button { border-color: #53657c; }
+      .muted, .hint, .side-meta, .photo-meta, #empty, .placeholder { color: #a7b7cc; }
+      button:hover { background: #293c55; }
+      #folders button[aria-current="true"], #photos button[aria-pressed="true"], .photo-card[aria-pressed="true"] { background: #253e62; }
+      .photo-card img, .photo-card .placeholder { background: #263445; }
+      .error { background: #40212a; color: #ffc0c6; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Photo organizer</h1>
+    <p class="muted">Browse raster images in one directory, then rename, move, copy or send a photo to the Recycle Bin.</p>
+    <form id="directory-form">
+      <label for="directory">Absolute directory path
+        <input id="directory" name="directory" type="text" autocomplete="off" spellcheck="false" required aria-describedby="path-hint">
+      </label>
+      <button id="open" type="submit">Open</button>
+      <button id="refresh" type="button" disabled>Refresh</button>
+    </form>
+    <p id="path-hint" class="hint">Use a drive, UNC, or extended absolute Windows path. The gateway does not guess a starting directory.</p>
+  </header>
+  <div id="launch-notice" class="notice error" hidden>
+    Missing gateway token. Launch this example with <code>zhapp.exe examples\photo-organizer.html</code>.
+    Keep the launch URL fragment when reloading; no token is stored in browser storage.
+  </div>
+  <div id="error" class="notice error" role="alert" hidden></div>
+  <main>
+    <aside aria-label="Photo directory">
+      <div class="pane-heading">
+        <h2>Directory</h2>
+        <p id="directory-status" class="muted" role="status">Enter a directory to begin.</p>
+      </div>
+      <section class="sidebar-section">
+        <h3>Folders</h3>
+        <ul id="folders" aria-label="Folders"></ul>
+      </section>
+      <section class="sidebar-section">
+        <h3>Photos</h3>
+        <ul id="photos" aria-label="Photos"></ul>
+      </section>
+    </aside>
+    <section id="workspace" aria-labelledby="grid-heading">
+      <div class="workspace-heading">
+        <div>
+          <h2 id="grid-heading">Image thumbnails</h2>
+          <p id="grid-status" class="muted" role="status">No directory selected.</p>
+        </div>
+      </div>
+      <div id="grid" aria-live="polite"></div>
+      <p id="empty" hidden>No image files were found in this directory.</p>
+      <section id="selection" aria-labelledby="selection-name">
+        <h2 id="selection-name">No photo selected</h2>
+        <p id="selection-meta" class="muted">Select a thumbnail to inspect its metadata and actions.</p>
+        <img id="selection-image" alt="" hidden>
+        <div class="actions">
+          <button id="rename" type="button" disabled>Rename</button>
+          <button id="move" type="button" disabled>Move</button>
+          <button id="copy" type="button" disabled>Copy</button>
+          <button id="recycle" type="button" disabled>Recycle</button>
+        </div>
+      </section>
+    </section>
+  </main>
+  <script>
+  (() => {
+    'use strict';
+    const LAUNCH = 'zhapp.exe examples\\photo-organizer.html';
+    const KEEP_ALIVE_PATH = '/__zhapp/ping';
+    const DEFAULT_IDLE_TIMEOUT_SECONDS = 60 * 60;
+
+    function positiveSeconds(value) {
+      const seconds = typeof value === 'number' ? value : Number(value);
+      return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+    }
+
+    function readyIdleTimeoutSeconds() {
+      let value = 0;
+      if (typeof location !== 'undefined' && location.hash) {
+        const metadata = new URLSearchParams(location.hash.slice(1));
+        value = positiveSeconds(metadata.get('zhapp_idle_timeout') || metadata.get('zhapp_idle_seconds'));
+      }
+      if (!value && typeof location !== 'undefined' && location.search) {
+        const metadata = new URLSearchParams(location.search.slice(1));
+        value = positiveSeconds(metadata.get('zhapp_idle_timeout') || metadata.get('zhapp_idle_seconds'));
+      }
+      if (!value && typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+        const meta = document.querySelector('meta[name="zhapp-idle-timeout"], meta[name="zhapp-idle-seconds"]');
+        value = positiveSeconds(meta && meta.getAttribute('content'));
+      }
+      if (!value && typeof document !== 'undefined' && document.documentElement) {
+        value = positiveSeconds(document.documentElement.getAttribute('data-zhapp-idle-timeout'));
+      }
+      const ready = globalThis.__ZHAPP_READY__ || globalThis.zhappReady || globalThis.ZhappReady;
+      if (!value && ready && typeof ready === 'object') {
+        value = positiveSeconds(ready.idleTimeoutSeconds || ready.idleSeconds || ready.idleTimeout);
+        if (!value) value = positiveSeconds(ready.idleTimeoutMs) / 1000;
+      }
+      return value || DEFAULT_IDLE_TIMEOUT_SECONDS;
+    }
+
+    function startKeepAlive(timeoutSeconds, fetchImpl = globalThis.fetch, timers = globalThis) {
+      const intervalMs = positiveSeconds(timeoutSeconds) * 500;
+      if (!intervalMs || typeof fetchImpl !== 'function' || !timers ||
+          typeof timers.setInterval !== 'function') return () => {};
+      let stopped = false;
+      const ping = () => {
+        if (stopped) return;
+        try {
+          const pending = fetchImpl(KEEP_ALIVE_PATH, {
+            method: 'GET', mode: 'same-origin', credentials: 'omit', redirect: 'error',
+            cache: 'no-store', referrerPolicy: 'no-referrer'
+          });
+          if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+        } catch (_) { /* A closing browser or server must not affect the demo. */ }
+      };
+      const timer = timers.setInterval(ping, intervalMs);
+      return () => {
+        if (stopped) return;
+        stopped = true;
+        if (typeof timers.clearInterval === 'function') timers.clearInterval(timer);
+      };
+    }
+
+    function validatePart(part) {
+      if (!part || part === '.' || part === '..' || /[<>:"|?*\x00-\x1f\x7f]/.test(part)) {
+        throw new Error('The path contains an invalid Windows path component.');
+      }
+    }
+    function splitAbsolute(value) {
+      if (typeof value !== 'string' || !value || /[\x00-\x1f\x7f]/.test(value)) {
+        throw new Error('Enter a valid absolute Windows path.');
+      }
+      const path = value.replace(/\//g, '\\');
+      let match, root, tail;
+      if ((match = /^(\\\\\?\\[a-z]:\\)(.*)$/i.exec(path))) {
+        root = match[1]; tail = match[2];
+      } else if ((match = /^(\\\\\?\\UNC\\)([^\\]+)\\([^\\]+)(?:\\(.*))?$/i.exec(path))) {
+        root = match[1] + match[2] + '\\' + match[3]; tail = match[4] || '';
+        validatePart(match[2]); validatePart(match[3]);
+      } else if (path.startsWith('\\\\?\\') || path.startsWith('\\\\.\\')) {
+        throw new Error('Device paths are not supported. Use an absolute drive or UNC path.');
+      } else if ((match = /^([a-z]:\\)(.*)$/i.exec(path))) {
+        root = match[1]; tail = match[2];
+      } else if ((match = /^\\\\([^\\]+)\\([^\\]+)(?:\\(.*))?$/.exec(path))) {
+        validatePart(match[1]); validatePart(match[2]);
+        root = '\\\\' + match[1] + '\\' + match[2]; tail = match[3] || '';
+      } else {
+        throw new Error('Use an absolute drive, UNC, or extended path; relative paths are not supported.');
+      }
+      const parts = [];
+      for (const part of tail.split('\\')) {
+        if (!part || part === '.') continue;
+        if (part === '..') { parts.pop(); continue; }
+        validatePart(part);
+        parts.push(part);
+      }
+      return { root, parts };
+    }
+    function joinAbsolute(root, parts) {
+      return root + (parts.length && !root.endsWith('\\') ? '\\' : '') + parts.join('\\');
+    }
+    function normalizeDirectory(value) {
+      const parsed = splitAbsolute(value);
+      return joinAbsolute(parsed.root, parsed.parts);
+    }
+    function parentDirectory(value) {
+      const parsed = splitAbsolute(value);
+      parsed.parts.pop();
+      return joinAbsolute(parsed.root, parsed.parts);
+    }
+    function childPath(directory, name) {
+      validatePart(name);
+      const parsed = splitAbsolute(directory);
+      parsed.parts.push(name);
+      return joinAbsolute(parsed.root, parsed.parts);
+    }
+    function parseListing(text) {
+      if (typeof text !== 'string') throw new Error('Invalid directory response: expected NDJSON.');
+      const records = [];
+      let ended = false;
+      for (const line of text.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        if (ended) throw new Error('Invalid directory response: data after the end record.');
+        let record;
+        try { record = JSON.parse(line); } catch (_) { throw new Error('Invalid directory response: malformed NDJSON.'); }
+        if (!record || typeof record !== 'object' || Array.isArray(record)) throw new Error('Invalid directory response: expected a record.');
+        if (record.type === 'end') {
+          if (!Number.isSafeInteger(record.count) || record.count !== records.length) throw new Error('Incomplete directory response: end count does not match.');
+          ended = true;
+          continue;
+        }
+        if (record.type !== undefined || !['file', 'directory'].includes(record.kind) ||
+            typeof record.name !== 'string' || !record.name || /[\\/]/.test(record.name) ||
+            record.name === '.' || record.name === '..' || !Number.isSafeInteger(record.size) || record.size < 0 ||
+            typeof record.path !== 'string') throw new Error('Invalid directory response: malformed file or directory record.');
+        validatePart(record.name);
+        normalizeDirectory(record.path);
+        records.push(record);
+      }
+      if (!ended) throw new Error('Incomplete directory response: missing final end record.');
+      return records;
+    }
+    function previewKind(filename) {
+      const extension = String(filename).toLowerCase().split('.').pop();
+      return ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif', 'ico'].includes(extension) ? 'image' : 'other';
+    }
+    function imageMime(filename) {
+      const extension = String(filename).toLowerCase().split('.').pop();
+      return { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
+        webp: 'image/webp', bmp: 'image/bmp', avif: 'image/avif', ico: 'image/x-icon' }[extension] || 'application/octet-stream';
+    }
+    function createGateway(token, fetchImpl = globalThis.fetch) {
+      const safeMessage = error => {
+        let message = error && error.message ? String(error.message) : 'Gateway request failed.';
+        if (typeof token === 'string' && token) message = message.split(token).join('[redacted]');
+        return message;
+      };
+      async function request(operation, body, signal) {
+        if (typeof token !== 'string' || !token) throw new Error('Missing gateway token. Launch with ' + LAUNCH);
+        try {
+          const response = await fetchImpl('/__zhapp/fs/v1/' + operation, {
+            method: 'POST', mode: 'same-origin', credentials: 'omit', redirect: 'error', cache: 'no-store',
+            referrerPolicy: 'no-referrer', signal, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+            body: JSON.stringify(body),
+          });
+          if (!response.ok) {
+            let detail = '';
+            try { const data = await response.json(); if (data && data.error) detail = [data.error.code, data.error.message].filter(item => typeof item === 'string').join(': '); } catch (_) {}
+            throw new Error('Gateway HTTP ' + response.status + (detail ? ' — ' + detail : '.'));
+          }
+          return response;
+        } catch (error) {
+          if (error && error.name === 'AbortError') throw error;
+          throw new Error(safeMessage(error));
+        }
+      }
+      return {
+        async list(directory, { signal } = {}) {
+          const response = await request('list', { directory: normalizeDirectory(directory), glob: '*', recursive: false, includeDirectories: true, includeReparsePoints: false }, signal);
+          return parseListing(await response.text());
+        },
+        async read(path, { signal } = {}) {
+          normalizeDirectory(path);
+          const response = await request('read', { path, offset: 0 }, signal);
+          const rawSize = response.headers.get('X-Zhapp-Size');
+          const size = rawSize !== null && /^\d+$/.test(rawSize) ? Number(rawSize) : NaN;
+          if (!Number.isSafeInteger(size) || size < 0) throw new Error('Invalid or missing X-Zhapp-Size header.');
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          if (bytes.length !== size) throw new Error('Invalid gateway read: received ' + bytes.length.toLocaleString() + ' bytes for a ' + size.toLocaleString() + '-byte file.');
+          return { bytes, size };
+        },
+        async move(source, destination, { signal } = {}) {
+          return request('move', { source: normalizeDirectory(source), destination: normalizeDirectory(destination) }, signal);
+        },
+        async copy(source, destination, { signal } = {}) {
+          return request('copy', { source: normalizeDirectory(source), destination: normalizeDirectory(destination) }, signal);
+        },
+        async recycle(path, { signal } = {}) {
+          return request('recycle', { source: normalizeDirectory(path) }, signal);
+        },
+        async mkdir(path, { signal } = {}) {
+          return request('mkdir', { path: normalizeDirectory(path) }, signal);
+        },
+      };
+    }
+
+    globalThis.PhotoOrganizer = {
+      normalizeDirectory, parentDirectory, childPath, parseListing, previewKind, createGateway,
+      positiveSeconds, readyIdleTimeoutSeconds, startKeepAlive,
+      KEEP_ALIVE_PATH, DEFAULT_IDLE_TIMEOUT_SECONDS
+    };
+    if (typeof document === 'undefined') return;
+    const byId = id => document.getElementById(id);
+    const input = byId('directory'), folders = byId('folders'), photos = byId('photos'), grid = byId('grid');
+    const errorBox = byId('error'), directoryStatus = byId('directory-status'), gridStatus = byId('grid-status');
+    const selectionName = byId('selection-name'), selectionMeta = byId('selection-meta'), selectionImage = byId('selection-image');
+    const refresh = byId('refresh'), empty = byId('empty');
+    const actionButtons = [byId('rename'), byId('move'), byId('copy'), byId('recycle')];
+    const token = new URLSearchParams(location.hash.slice(1)).get('zhapp_token') || '';
+    const gateway = createGateway(token);
+    startKeepAlive(readyIdleTimeoutSeconds());
+    let currentDirectory = '', selected = null, selectedButton = null, busy = false;
+    let listGeneration = 0, imageGeneration = 0, listController = null, imageController = null;
+    const objectURLs = new Map();
+
+    function clearError() { errorBox.hidden = true; errorBox.textContent = ''; }
+    function showError(error) {
+      errorBox.textContent = String(error && error.message || 'Unable to complete the request.').split(token || '\u0000').join('[redacted]');
+      errorBox.hidden = false;
+    }
+    function bytesLabel(size) {
+      const exact = Number(size).toLocaleString() + ' bytes';
+      if (size < 1024) return exact;
+      return exact + ' (' + (size / (size < 1048576 ? 1024 : 1048576)).toFixed(1) + (size < 1048576 ? ' KiB)' : ' MiB)');
+    }
+    function metadata(record) { return bytesLabel(record.size) + ' · ' + (record.mtimeUtc || 'Modification time unavailable'); }
+    function releaseObjectURLs() {
+      for (const url of objectURLs.values()) URL.revokeObjectURL(url);
+      objectURLs.clear();
+      selectionImage.removeAttribute('src');
+      selectionImage.hidden = true;
+    }
+    function abortImages() {
+      ++imageGeneration;
+      if (imageController) imageController.abort();
+      imageController = null;
+      releaseObjectURLs();
+    }
+    function setActions() {
+      for (const button of actionButtons) button.disabled = busy || !token || !selected;
+      input.disabled = busy;
+      byId('open').disabled = busy || !token;
+      refresh.disabled = busy || !token || !currentDirectory;
+    }
+    function resetSelection() {
+      if (selectedButton) selectedButton.setAttribute('aria-pressed', 'false');
+      selected = null; selectedButton = null;
+      selectionName.textContent = 'No photo selected';
+      selectionMeta.textContent = 'Select a thumbnail to inspect its metadata and actions.';
+      selectionImage.removeAttribute('src'); selectionImage.hidden = true;
+      setActions();
+    }
+    function sorted(records) {
+      return records.slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+    }
+    function makeSideButton(name, detail, pressed) {
+      const button = document.createElement('button'); button.type = 'button';
+      if (pressed) button.setAttribute('aria-pressed', 'true');
+      const label = document.createElement('span'); label.className = 'side-name'; label.textContent = name;
+      const meta = document.createElement('span'); meta.className = 'side-meta'; meta.textContent = detail;
+      button.append(label, meta); return button;
+    }
+    function makePhotoCard(record, controller, generation) {
+      const button = document.createElement('button'); button.type = 'button'; button.className = 'photo-card';
+      button.setAttribute('aria-pressed', 'false');
+      const image = document.createElement('img'); image.alt = record.name; image.hidden = true;
+      const placeholder = document.createElement('span'); placeholder.className = 'placeholder'; placeholder.textContent = 'Loading thumbnail…';
+      const name = document.createElement('strong'); name.className = 'photo-name'; name.textContent = record.name;
+      const meta = document.createElement('span'); meta.className = 'photo-meta'; meta.textContent = metadata(record);
+      button.append(image, placeholder, name, meta); grid.append(button);
+      button.addEventListener('click', () => selectPhoto(record, button));
+      readThumbnail(record, image, placeholder, controller, generation);
+      return button;
+    }
+    async function readThumbnail(record, image, placeholder, controller, generation) {
+      try {
+        let url = objectURLs.get(record.path);
+        if (!url) {
+          const result = await gateway.read(record.path, { signal: controller.signal });
+          if (generation !== imageGeneration) return;
+          url = objectURLs.get(record.path);
+          if (!url) {
+            url = URL.createObjectURL(new Blob([result.bytes], { type: imageMime(record.name) }));
+            objectURLs.set(record.path, url);
+          }
+        }
+        if (generation !== imageGeneration) return;
+        image.src = url; image.hidden = false; placeholder.hidden = true;
+        if (selected && selected.record.path === record.path) showSelectedURL(url);
+      } catch (error) {
+        if (generation !== imageGeneration || error.name === 'AbortError') return;
+        placeholder.textContent = 'Thumbnail unavailable';
+      }
+    }
+    function showSelectedURL(url) { selectionImage.src = url; selectionImage.alt = selected.record.name; selectionImage.hidden = false; }
+    async function selectPhoto(record, button) {
+      if (busy) return;
+      if (selectedButton) selectedButton.setAttribute('aria-pressed', 'false');
+      selected = { record }; selectedButton = button; button.setAttribute('aria-pressed', 'true');
+      selectionName.textContent = record.name; selectionMeta.textContent = metadata(record) + ' · Loading preview…';
+      selectionImage.removeAttribute('src'); selectionImage.hidden = true; setActions(); clearError();
+      const generation = ++imageGeneration;
+      if (imageController) imageController.abort();
+      const controller = new AbortController(); imageController = controller;
+      try {
+        let url = objectURLs.get(record.path);
+        if (!url) {
+          const result = await gateway.read(record.path, { signal: controller.signal });
+          if (generation !== imageGeneration) return;
+          url = objectURLs.get(record.path);
+          if (!url) {
+            url = URL.createObjectURL(new Blob([result.bytes], { type: imageMime(record.name) }));
+            objectURLs.set(record.path, url);
+          }
+        }
+        if (generation !== imageGeneration || !selected || selected.record.path !== record.path) return;
+        showSelectedURL(url); selectionMeta.textContent = metadata(record) + ' · Preview ready.';
+      } catch (error) {
+        if (generation !== imageGeneration || error.name === 'AbortError') return;
+        selectionMeta.textContent = metadata(record) + ' · Preview failed.'; showError(error);
+      } finally {
+        if (generation === imageGeneration) imageController = null;
+      }
+    }
+    async function openDirectory(path) {
+      clearError();
+      const generation = ++listGeneration;
+      if (listController) listController.abort();
+      listController = null;
+      abortImages(); resetSelection(); folders.replaceChildren(); photos.replaceChildren(); grid.replaceChildren(); empty.hidden = true;
+      let directory;
+      try { directory = normalizeDirectory(path); } catch (error) { directoryStatus.textContent = 'Directory not opened.'; gridStatus.textContent = 'Enter a valid directory.'; showError(error); return; }
+      currentDirectory = directory; input.value = directory; setActions();
+      const controller = new AbortController(); listController = controller;
+      directoryStatus.textContent = 'Loading directory…'; gridStatus.textContent = 'Loading image metadata…';
+      try {
+        const records = await gateway.list(directory, { signal: controller.signal });
+        if (generation !== listGeneration) return;
+        const parent = parentDirectory(directory);
+        const upItem = document.createElement('li'); const up = makeSideButton('..', parent === directory ? 'root' : 'parent');
+        up.setAttribute('aria-label', parent === directory ? 'Parent directory (already at root)' : 'Open parent directory');
+        up.disabled = parent === directory; up.addEventListener('click', () => openDirectory(parent)); upItem.append(up); folders.append(upItem);
+        const folderRecords = sorted(records.filter(record => record.kind === 'directory'));
+        for (const record of folderRecords) {
+          const item = document.createElement('li'); const button = makeSideButton('▸ ' + record.name, 'folder');
+          button.setAttribute('aria-current', 'false'); button.addEventListener('click', () => openDirectory(record.path)); item.append(button); folders.append(item);
+        }
+        const imageRecords = sorted(records.filter(record => record.kind === 'file' && previewKind(record.name) === 'image'));
+        const imageControllerForList = new AbortController(); imageController = imageControllerForList;
+        const imageGenerationForList = ++imageGeneration;
+        for (const record of imageRecords) {
+          const item = document.createElement('li'); const button = makeSideButton(record.name, bytesLabel(record.size));
+          button.setAttribute('aria-pressed', 'false'); button.addEventListener('click', () => {
+            const card = [...grid.children].find(child => child.querySelector && child.querySelector('.photo-name').textContent === record.name);
+            selectPhoto(record, card || button);
+          }); item.append(button); photos.append(item); makePhotoCard(record, imageControllerForList, imageGenerationForList);
+        }
+        if (!imageRecords.length) empty.hidden = false;
+        directoryStatus.textContent = records.length.toLocaleString() + ' entries · ' + imageRecords.length.toLocaleString() + ' photos.';
+        gridStatus.textContent = imageRecords.length ? imageRecords.length.toLocaleString() + ' image thumbnails.' : 'No raster images in this directory.';
+      } catch (error) {
+        if (generation !== listGeneration) return;
+        directoryStatus.textContent = error.name === 'AbortError' ? 'Directory request cancelled.' : 'Directory could not be loaded.';
+        gridStatus.textContent = 'No images loaded.'; if (error.name !== 'AbortError') showError(error);
+      } finally {
+        if (generation === listGeneration) listController = null;
+      }
+    }
+    function askConfirmation(action, source, destination) {
+      const details = destination ? '\n\nDestination:\n' + destination : '';
+      return globalThis.confirm('Are you sure?\n\n' + action + ':\n' + source + details + '\n\nThis filesystem operation cannot be undone here.');
+    }
+    async function perform(operation, action, destination) {
+      if (busy || !selected) return;
+      const record = selected.record;
+      if (!askConfirmation(action, record.path, destination)) return;
+      busy = true; setActions(); clearError(); selectionMeta.textContent = action + ' in progress…';
+      try {
+        await gateway[operation](record.path, destination);
+        await openDirectory(currentDirectory);
+      } catch (error) {
+        selectionMeta.textContent = action + ' failed. No automatic retry was made.'; showError(error);
+      } finally { busy = false; setActions(); }
+    }
+    byId('rename').addEventListener('click', () => {
+      if (busy || !selected) return;
+      const oldName = selected.record.name;
+      const name = globalThis.prompt('New filename for ' + oldName + ':', oldName);
+      if (name === null) return;
+      let destination;
+      try { destination = childPath(parentDirectory(selected.record.path), name); }
+      catch (error) { showError(error); return; }
+      perform('move', 'Rename photo', destination);
+    });
+    for (const [id, operation, action] of [['move', 'move', 'Move photo'], ['copy', 'copy', 'Copy photo']]) {
+      byId(id).addEventListener('click', () => {
+        if (busy || !selected) return;
+        const directory = globalThis.prompt('Absolute destination directory:', currentDirectory);
+        if (directory === null) return;
+        let destination;
+        try { destination = childPath(normalizeDirectory(directory), selected.record.name); }
+        catch (error) { showError(error); return; }
+        perform(operation, action, destination);
+      });
+    }
+    byId('recycle').addEventListener('click', () => perform('recycle', 'Recycle photo'));
+    byId('directory-form').addEventListener('submit', event => { event.preventDefault(); openDirectory(input.value); });
+    refresh.addEventListener('click', () => { if (currentDirectory) openDirectory(currentDirectory); });
+    if (!token) { byId('launch-notice').hidden = false; byId('open').disabled = true; directoryStatus.textContent = 'Launch with the filesystem gateway to begin.'; }
+    setActions();
+    addEventListener('pagehide', () => { ++listGeneration; if (listController) listController.abort(); abortImages(); });
+  })();
+  </script>
+</body>
+</html>

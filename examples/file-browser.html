@@ -1,0 +1,793 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <!-- Establish a fragment-free base before locking it: srcdoc must not inherit the capability fragment via its fallback base URL. -->
+  <base href="/">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data: blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>File browser · zhapp</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; background: #f4f6f8; color: #202b3c; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    header { padding: 1.2rem 1.4rem; background: #fff; border-bottom: 1px solid #dbe1e8; }
+    h1 { margin: 0 0 .3rem; font-size: 1.3rem; }
+    p { margin: .4rem 0; }
+    .muted, .hint { color: #526277; font-size: .88rem; }
+    form { display: flex; gap: .6rem; flex-wrap: wrap; align-items: end; margin-top: 1rem; }
+    label { flex: 1 1 18rem; font-size: .85rem; font-weight: 600; }
+    input { display: block; width: 100%; margin-top: .35rem; font-family: ui-monospace, monospace; }
+    input, button { font-size: 1rem; padding: .65rem .8rem; border: 1px solid #b6c2d1; border-radius: 6px; background: #fff; color: inherit; }
+    button { cursor: pointer; }
+    button:hover { background: #edf3fb; }
+    button:disabled { cursor: default; opacity: .5; }
+    :focus-visible { outline: 3px solid #397acb; outline-offset: 2px; }
+    #open { background: #235fac; color: white; border-color: #235fac; }
+    .notice { padding: .8rem 1.4rem; border-bottom: 1px solid #dbe1e8; overflow-wrap: anywhere; }
+    .error { color: #a62530; background: #fff0f0; }
+    [hidden] { display: none !important; }
+    main { display: grid; grid-template-columns: minmax(16rem, 31%) minmax(0, 1fr); min-height: calc(100vh - 200px); }
+    aside { background: #fff; border-right: 1px solid #dbe1e8; min-width: 0; }
+    .pane-heading { padding: .9rem 1rem; border-bottom: 1px solid #dbe1e8; }
+    h2 { font-size: 1rem; margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+    #directory-status { margin-top: .3rem; }
+    #entries { list-style: none; margin: 0; padding: .4rem; max-height: 70vh; overflow: auto; }
+    .entry { display: flex; gap: .6rem; width: 100%; text-align: left; border-color: transparent; padding: .65rem; }
+    .entry[aria-pressed="true"] { background: #e4eefc; border-color: #86aade; }
+    .entry-name { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .entry-size { font-size: .75rem; color: #526277; align-self: center; white-space: nowrap; }
+    .entry-icon { width: 1.2rem; flex-shrink: 0; color: #526277; }
+    #viewer { min-width: 0; }
+    #file-meta { margin-top: .4rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #preview { padding: 1rem; overflow: auto; min-height: 20rem; }
+    #preview pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .85rem/1.6 ui-monospace, Consolas, monospace; tab-size: 4; }
+    #preview img { display: block; max-width: 100%; height: auto; margin: auto; }
+    #preview iframe { width: 100%; min-height: 65vh; border: 1px solid #dbe1e8; background: white; }
+    .editor-actions { display: flex; gap: .6rem; margin-top: .7rem; }
+    #editor-panel { padding: 1rem; }
+    #editor { display: block; width: 100%; min-height: 60vh; padding: .8rem; resize: vertical; font: .85rem/1.6 ui-monospace, Consolas, monospace; tab-size: 4; background: inherit; color: inherit; border: 1px solid #b6c2d1; }
+    code { font-family: ui-monospace, Consolas, monospace; }
+    @media (max-width: 650px) {
+      header { padding: 1rem; }
+      main { grid-template-columns: 1fr; }
+      aside { border-right: 0; border-bottom: 1px solid #dbe1e8; }
+      #entries { max-height: 35vh; }
+      form button { flex: 1; }
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { background: #131b27; color: #e0e7ef; }
+      header, aside, input, button { background: #1b2635; }
+      header, aside, .pane-heading, .notice { border-color: #38485d; }
+      input, button { border-color: #53657c; }
+      .muted, .hint, .entry-size, .entry-icon { color: #a7b7cc; }
+      button:hover { background: #293c55; }
+      .entry[aria-pressed="true"] { background: #253e62; }
+      .error { background: #40212a; color: #ffc0c6; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>File browser</h1>
+    <p class="muted">Load whole files to browse, preview and edit UTF-8 text or HTML source · gateway reads and writes are limited to 64 MiB per request; larger files show a gateway error.</p>
+    <form id="directory-form">
+      <label for="directory">Absolute directory path
+        <input id="directory" name="directory" type="text" autocomplete="off" spellcheck="false" required aria-describedby="path-hint">
+      </label>
+      <button id="open" type="submit">Open</button>
+      <button id="refresh" type="button" disabled>Refresh</button>
+    </form>
+    <p id="path-hint" class="hint">Enter a Windows drive, UNC, or extended absolute path. Choose the starting directory yourself; the gateway has no current-directory discovery.</p>
+  </header>
+  <div id="launch-notice" class="notice error" hidden>
+    Missing gateway token. Launch this example with <code>zhapp.exe examples\file-browser.html</code>.
+    Keep the launch URL fragment when reloading. No token is stored in browser storage.
+  </div>
+  <div id="error" class="notice error" role="alert" hidden></div>
+  <main>
+    <aside aria-label="Directory contents">
+      <div class="pane-heading">
+        <h2>Files &amp; folders</h2>
+        <p id="directory-status" class="muted" role="status">Enter a directory to begin.</p>
+      </div>
+      <ul id="entries" aria-label="Files and folders"></ul>
+    </aside>
+    <section id="viewer" aria-labelledby="file-name">
+      <div class="pane-heading">
+        <h2 id="file-name">No file selected</h2>
+        <p id="file-meta" class="muted" role="status">Select a file to preview its contents.</p>
+        <div class="editor-actions">
+          <button id="edit" type="button" disabled>Edit source</button>
+          <button id="save" type="button" disabled hidden>Save</button>
+          <button id="cancel-edit" type="button" disabled hidden>Cancel editing</button>
+        </div>
+      </div>
+      <div id="preview"></div>
+      <div id="editor-panel" hidden>
+        <label for="editor">File source</label>
+        <textarea id="editor" spellcheck="false" aria-label="File source"></textarea>
+      </div>
+    </section>
+  </main>
+  <template id="html-frame"><iframe sandbox="" referrerpolicy="no-referrer" title="Sandboxed HTML preview"></iframe></template>
+  <script>
+  (() => {
+    'use strict';
+    const LAUNCH = 'zhapp.exe examples\\file-browser.html';
+    const KEEP_ALIVE_PATH = '/__zhapp/ping';
+    const DEFAULT_IDLE_TIMEOUT_SECONDS = 60 * 60;
+
+    function positiveSeconds(value) {
+      const seconds = typeof value === 'number' ? value : Number(value);
+      return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+    }
+
+    function readyIdleTimeoutSeconds() {
+      let value = 0;
+      if (typeof location !== 'undefined' && location.hash) {
+        const metadata = new URLSearchParams(location.hash.slice(1));
+        value = positiveSeconds(metadata.get('zhapp_idle_timeout') || metadata.get('zhapp_idle_seconds'));
+      }
+      if (!value && typeof location !== 'undefined' && location.search) {
+        const metadata = new URLSearchParams(location.search.slice(1));
+        value = positiveSeconds(metadata.get('zhapp_idle_timeout') || metadata.get('zhapp_idle_seconds'));
+      }
+      if (!value && typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+        const meta = document.querySelector('meta[name="zhapp-idle-timeout"], meta[name="zhapp-idle-seconds"]');
+        value = positiveSeconds(meta && meta.getAttribute('content'));
+      }
+      if (!value && typeof document !== 'undefined' && document.documentElement) {
+        value = positiveSeconds(document.documentElement.getAttribute('data-zhapp-idle-timeout'));
+      }
+      const ready = globalThis.__ZHAPP_READY__ || globalThis.zhappReady || globalThis.ZhappReady;
+      if (!value && ready && typeof ready === 'object') {
+        value = positiveSeconds(ready.idleTimeoutSeconds || ready.idleSeconds || ready.idleTimeout);
+        if (!value) value = positiveSeconds(ready.idleTimeoutMs) / 1000;
+      }
+      return value || DEFAULT_IDLE_TIMEOUT_SECONDS;
+    }
+
+    function startKeepAlive(timeoutSeconds, fetchImpl = globalThis.fetch, timers = globalThis) {
+      const intervalMs = positiveSeconds(timeoutSeconds) * 500;
+      if (!intervalMs || typeof fetchImpl !== 'function' || !timers ||
+          typeof timers.setInterval !== 'function') return () => {};
+      let stopped = false;
+      const ping = () => {
+        if (stopped) return;
+        try {
+          const pending = fetchImpl(KEEP_ALIVE_PATH, {
+            method: 'GET', mode: 'same-origin', credentials: 'omit', redirect: 'error',
+            cache: 'no-store', referrerPolicy: 'no-referrer'
+          });
+          if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+        } catch (_) { /* A closing browser or server must not affect the demo. */ }
+      };
+      const timer = timers.setInterval(ping, intervalMs);
+      return () => {
+        if (stopped) return;
+        stopped = true;
+        if (typeof timers.clearInterval === 'function') timers.clearInterval(timer);
+      };
+    }
+
+    // Roots are parsed explicitly: never involve a process working directory.
+    function splitAbsolute(value) {
+      if (typeof value !== 'string' || !value || /[\x00-\x1f\x7f]/.test(value)) {
+        throw new Error('Enter a valid absolute Windows path.');
+      }
+      const path = value.replace(/\//g, '\\');
+      let match, root, tail;
+      if ((match = /^(\\\\\?\\[a-z]:\\)(.*)$/i.exec(path))) {
+        root = match[1]; tail = match[2];
+      } else if ((match = /^(\\\\\?\\UNC\\)([^\\]+)\\([^\\]+)(?:\\(.*))?$/i.exec(path))) {
+        root = match[1] + match[2] + '\\' + match[3]; tail = match[4] || '';
+        validatePart(match[2]); validatePart(match[3]);
+      } else if (path.startsWith('\\\\?\\') || path.startsWith('\\\\.\\')) {
+        throw new Error('Device paths are not supported. Use an absolute drive or UNC path.');
+      } else if ((match = /^([a-z]:\\)(.*)$/i.exec(path))) {
+        root = match[1]; tail = match[2];
+      } else if ((match = /^\\\\([^\\]+)\\([^\\]+)(?:\\(.*))?$/.exec(path))) {
+        validatePart(match[1]); validatePart(match[2]);
+        root = '\\\\' + match[1] + '\\' + match[2]; tail = match[3] || '';
+      } else {
+        throw new Error('Use an absolute drive, UNC, or extended path; relative paths are not supported.');
+      }
+      const parts = [];
+      for (const part of tail.split('\\')) {
+        if (!part || part === '.') continue;
+        if (part === '..') { parts.pop(); continue; }
+        validatePart(part);
+        parts.push(part);
+      }
+      return { root, parts };
+    }
+
+    function validatePart(part) {
+      if (!part || part === '.' || part === '..' || /[<>:"|?*\x00-\x1f\x7f]/.test(part)) {
+        throw new Error('The path contains an invalid Windows path component.');
+      }
+    }
+
+    function joinAbsolute(root, parts) {
+      return root + (parts.length && !root.endsWith('\\') ? '\\' : '') + parts.join('\\');
+    }
+
+    function normalizeDirectory(value) {
+      const { root, parts } = splitAbsolute(value);
+      return joinAbsolute(root, parts);
+    }
+
+    function parentDirectory(value) {
+      const { root, parts } = splitAbsolute(value);
+      parts.pop();
+      return joinAbsolute(root, parts);
+    }
+
+    function parseListing(text) {
+      if (typeof text !== 'string') throw new Error('Invalid directory response: expected NDJSON.');
+      const records = [];
+      let ended = false;
+      for (const line of text.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        if (ended) throw new Error('Invalid directory response: data after the end record.');
+        let record;
+        try { record = JSON.parse(line); }
+        catch (_) { throw new Error('Invalid directory response: malformed NDJSON.'); }
+        if (!record || typeof record !== 'object' || Array.isArray(record)) {
+          throw new Error('Invalid directory response: expected a record.');
+        }
+        if (record.type === 'end') {
+          if (!Number.isSafeInteger(record.count) || record.count !== records.length) {
+            throw new Error('Incomplete directory response: end count does not match.');
+          }
+          ended = true;
+          continue;
+        }
+        if (record.type !== undefined || !['file', 'directory'].includes(record.kind) ||
+            typeof record.name !== 'string' || !record.name || /[\\/]/.test(record.name) ||
+            record.name === '.' || record.name === '..' ||
+            !Number.isSafeInteger(record.size) || record.size < 0) {
+          throw new Error('Invalid directory response: malformed file or directory record.');
+        }
+        validatePart(record.name);
+        normalizeDirectory(record.path); // Validate, but retain the gateway's exact returned path.
+        records.push(record);
+      }
+      if (!ended) throw new Error('Incomplete directory response: missing final end record.');
+      return records;
+    }
+
+    function previewKind(filename) {
+      const name = String(filename).toLowerCase();
+      const extension = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : '';
+      if (['html', 'htm'].includes(extension)) return 'html';
+      if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif', 'ico'].includes(extension)) return 'image';
+      if (['txt', 'md', 'markdown', 'json', 'jsonl', 'ndjson', 'csv', 'tsv', 'log', 'xml', 'svg',
+        'css', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py', 'pyw', 'c', 'h', 'cpp', 'hpp', 'cc',
+        'cs', 'java', 'go', 'rs', 'rb', 'php', 'sh', 'bat', 'cmd', 'ps1', 'yaml', 'yml', 'toml',
+        'ini', 'cfg', 'conf', 'sql', 'r', 'vue', 'svelte', 'tex', 'rst', 'properties'].includes(extension) ||
+        /^(readme|license|copying|makefile|dockerfile)(\..*)?$/i.test(name) || name === '.gitignore') return 'text';
+      return 'binary';
+    }
+
+    function checkEditableText(text) {
+      if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(text)) {
+        throw new Error('Read-only: binary control characters are not supported for editing.');
+      }
+      if (/[\u2028\u2029]/.test(text)) throw new Error('Read-only: unsupported Unicode newline style.');
+    }
+
+    function decodeEditable(bytes) {
+      if (!(bytes instanceof Uint8Array)) throw new Error('Expected Uint8Array file bytes.');
+      if ((bytes[0] === 255 && bytes[1] === 254) || (bytes[0] === 254 && bytes[1] === 255)) {
+        throw new Error('Read-only: UTF-16 is supported for viewing only; editing requires UTF-8.');
+      }
+      const bom = bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191;
+      let text;
+      try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bom ? bytes.subarray(3) : bytes); }
+      catch (_) { throw new Error('Read-only: invalid UTF-8; this encoding is not supported for editing.'); }
+      checkEditableText(text);
+      const styles = new Set(text.match(/\r\n|\r|\n/g) || []);
+      if (styles.size > 1) throw new Error('Read-only: mixed newline styles are not supported for editing.');
+      const newline = styles.size ? styles.values().next().value : '\n';
+      return { text: text.replace(/\r\n|\r/g, '\n'), bom, newline };
+    }
+
+    function encodeEdited(text, format) {
+      if (typeof text !== 'string') throw new Error('Expected text to save.');
+      if (!format || typeof format.bom !== 'boolean' || !['\n', '\r\n', '\r'].includes(format.newline)) {
+        throw new Error('Invalid UTF-8 BOM or newline format.');
+      }
+      checkEditableText(text);
+      // Textareas use LF internally. Also normalize programmatically supplied line endings.
+      const normalized = text.replace(/\r\n|\r/g, '\n');
+      const encoded = new TextEncoder().encode(normalized.replace(/\n/g, format.newline));
+      if (new TextDecoder('utf-8', { ignoreBOM: true }).decode(encoded) !== normalized.replace(/\n/g, format.newline)) {
+        throw new Error('Cannot save text containing an unpaired Unicode surrogate.');
+      }
+      const bytes = new Uint8Array(encoded.length + (format.bom ? 3 : 0));
+      if (format.bom) bytes.set([239, 187, 191]);
+      bytes.set(encoded, format.bom ? 3 : 0);
+      return bytes;
+    }
+
+    function createGateway(token, fetchImpl = globalThis.fetch) {
+      const safeMessage = error => {
+        let message = error && error.message ? String(error.message) : 'Gateway request failed.';
+        if (typeof token === 'string' && token) message = message.split(token).join('[redacted]');
+        return message;
+      };
+      async function request(operation, options) {
+        if (typeof token !== 'string' || !token) throw new Error('Missing gateway token. Launch with ' + LAUNCH);
+        try {
+          const response = await fetchImpl('/__zhapp/fs/v1/' + operation, {
+            mode: 'same-origin', credentials: 'omit', redirect: 'error',
+            cache: 'no-store', referrerPolicy: 'no-referrer', ...options,
+            headers: { ...options.headers, 'Authorization': 'Bearer ' + token }
+          });
+          if (!response.ok) {
+            let detail = '';
+            try {
+              const data = await response.json();
+              if (data && data.error) {
+                detail = [data.error.code, data.error.message].filter(item => typeof item === 'string').join(': ');
+              }
+            } catch (_) { /* Non-JSON error pages still get a useful HTTP status. */ }
+            throw new Error('Gateway HTTP ' + response.status + (detail ? ' — ' + detail : '.'));
+          }
+          return response;
+        } catch (error) {
+          if (error && error.name === 'AbortError') throw error;
+          throw new Error(safeMessage(error));
+        }
+      }
+      function post(operation, body, signal) {
+        return request(operation, { method: 'POST', signal,
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      }
+      return {
+        async list(directory, { signal } = {}) {
+          if (!token) throw new Error('Missing gateway token. Launch with ' + LAUNCH);
+          const response = await post('list', {
+            directory: normalizeDirectory(directory), glob: '*', recursive: false,
+            includeDirectories: true, includeReparsePoints: false
+          }, signal);
+          try { return parseListing(await response.text()); }
+          catch (error) {
+            if (error && error.name === 'AbortError') throw error;
+            throw new Error(safeMessage(error));
+          }
+        },
+        async write(path, bytes, { signal } = {}) {
+          if (typeof token !== 'string' || !token) throw new Error('Missing gateway token. Launch with ' + LAUNCH);
+          normalizeDirectory(path);
+          if (!(bytes instanceof Uint8Array)) throw new Error('Write requires Uint8Array bytes.');
+          let binaryPath = '';
+          for (const byte of new TextEncoder().encode(path)) binaryPath += String.fromCharCode(byte);
+          const encodedPath = btoa(binaryPath).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+          try {
+            const response = await request('write', { method: 'PUT', signal, body: bytes,
+              headers: { 'Content-Type': 'application/octet-stream', 'X-Zhapp-Path': encodedPath,
+                'X-Zhapp-Write-Mode': 'replace' } });
+            const result = await response.json();
+            if (!result || !Number.isSafeInteger(result.bytesWritten) || result.bytesWritten !== bytes.length ||
+                !Number.isSafeInteger(result.size) || result.size !== bytes.length ||
+                !Number.isSafeInteger(result.mtimeUnixMs) || result.mtimeUnixMs < 0) {
+              throw new Error('Invalid gateway write response: expected exact bytesWritten, size and a valid mtimeUnixMs.');
+            }
+            return { bytesWritten: result.bytesWritten, size: result.size, mtimeUnixMs: result.mtimeUnixMs };
+          } catch (error) {
+            const failure = new Error(safeMessage(error));
+            // After dispatch even an interrupted or malformed response cannot prove the disk is unchanged.
+            failure.ambiguous = true;
+            throw failure;
+          }
+        },
+        async read(path, { signal } = {}) {
+          if (!token) throw new Error('Missing gateway token. Launch with ' + LAUNCH);
+          normalizeDirectory(path);
+          const response = await post('read', { path, offset: 0 }, signal);
+          try {
+            const rawSize = response.headers.get('X-Zhapp-Size');
+            const size = rawSize !== null && /^\d+$/.test(rawSize) ? Number(rawSize) : NaN;
+            if (!Number.isSafeInteger(size) || size < 0) throw new Error('Invalid or missing X-Zhapp-Size header.');
+            const bytes = new Uint8Array(await response.arrayBuffer());
+            if (bytes.length < size) throw new Error('Incomplete gateway read: received fewer bytes than X-Zhapp-Size.');
+            if (bytes.length > size) throw new Error('Invalid gateway read: received more bytes than X-Zhapp-Size.');
+            return { bytes, size };
+          } catch (error) {
+            if (error && error.name === 'AbortError') throw error;
+            throw new Error(safeMessage(error));
+          }
+        }
+      };
+    }
+
+    globalThis.FileBrowser = {
+      normalizeDirectory, parentDirectory, parseListing, previewKind, createGateway,
+      decodeEditable, encodeEdited, positiveSeconds, readyIdleTimeoutSeconds, startKeepAlive,
+      KEEP_ALIVE_PATH, DEFAULT_IDLE_TIMEOUT_SECONDS
+    };
+    if (typeof document === 'undefined') return;
+    const byId = id => document.getElementById(id);
+    const input = byId('directory');
+    const entries = byId('entries');
+    const preview = byId('preview');
+    const viewer = byId('viewer');
+    const errorBox = byId('error');
+    const listStatus = byId('directory-status');
+    const fileName = byId('file-name');
+    const fileMeta = byId('file-meta');
+    const refresh = byId('refresh');
+    const edit = byId('edit');
+    const save = byId('save');
+    const cancelEdit = byId('cancel-edit');
+    const editor = byId('editor');
+    const editorPanel = byId('editor-panel');
+    const token = new URLSearchParams(location.hash.slice(1)).get('zhapp_token') || '';
+    const gateway = createGateway(token);
+    startKeepAlive(readyIdleTimeoutSeconds());
+    let currentDirectory = '';
+    let listGeneration = 0, readGeneration = 0;
+    let listController = null, readController = null, objectURL = null;
+    let selectedButton = null;
+    let selected = null, editing = false, saving = false, confirming = false;
+    let entryButtons = [];
+
+    function isDirty() { return editing && selected && editor.value !== selected.format.text; }
+    function updateControls() {
+      edit.disabled = saving || confirming || editing || !selected || !selected.format;
+      save.hidden = cancelEdit.hidden = !editing;
+      save.disabled = saving || confirming || !isDirty();
+      cancelEdit.disabled = saving || confirming || !editing;
+      editor.disabled = saving;
+      editorPanel.hidden = !editing;
+      preview.hidden = editing;
+      input.disabled = saving;
+      byId('open').disabled = saving || !token;
+      refresh.disabled = saving || !token || !currentDirectory;
+      for (const button of entryButtons) button.disabled = saving || !!button.isRoot;
+    }
+    function leaveEditor() {
+      editing = false;
+      editor.value = '';
+      updateControls();
+    }
+    function allowNavigation() {
+      if (saving || confirming) return false;
+      if (isDirty()) {
+        confirming = true;
+        let discard;
+        try { discard = globalThis.confirm('Discard unsaved changes to this file?\n\n' + selected.record.path); }
+        finally { confirming = false; }
+        if (!discard) return false;
+      }
+      leaveEditor();
+      return true;
+    }
+    function describeEditability(record, bytes, size) {
+      const kind = previewKind(record.name);
+      let format = null, reason = '';
+      if (bytes.length !== size) reason = 'Read-only: incomplete or truncated files cannot be edited.';
+      else if (kind !== 'text' && kind !== 'html') reason = 'Read-only: only text and HTML source files can be edited.';
+      else {
+        try { format = decodeEditable(bytes); }
+        catch (error) { reason = error.message; }
+      }
+      selected = { record, bytes, size, format };
+      fileMeta.textContent += ' ' + (reason || 'UTF-8 source editing available.');
+      updateControls();
+    }
+
+    edit.addEventListener('click', () => {
+      if (saving || confirming || editing || !selected || !selected.format) return;
+      editing = true;
+      editor.value = selected.format.text;
+      clearError();
+      fileMeta.textContent = 'Editing source · ' + selected.record.path + ' · Original BOM and newline style will be preserved.';
+      updateControls();
+      if (typeof editor.focus === 'function') editor.focus();
+    });
+    editor.addEventListener('input', () => {
+      updateControls();
+      if (editing && !saving) fileMeta.textContent = (isDirty() ? 'Unsaved changes · ' : 'No changes · ') + selected.record.path;
+    });
+    cancelEdit.addEventListener('click', () => {
+      if (!editing || !allowNavigation()) return;
+      clearError();
+      fileMeta.textContent = 'Editing cancelled · ' + selected.record.path;
+    });
+    save.addEventListener('click', async () => {
+      if (saving || confirming || !isDirty()) return;
+      const target = selected;
+      const savedText = editor.value.replace(/\r\n|\r/g, '\n');
+      let bytes;
+      try { bytes = encodeEdited(savedText, target.format); }
+      catch (error) { showError(error); return; }
+      // Native confirm is synchronous: no pending async discard/overwrite decisions can race navigation.
+      confirming = true;
+      let approved;
+      try {
+        approved = globalThis.confirm('Are you sure?\n\nOverwrite this exact file:\n' + target.record.path +
+          '\n\nThis replaces the file on disk. Overwriting is irreversible and cannot be undone here.');
+      } finally { confirming = false; }
+      if (!approved) { updateControls(); return; }
+      saving = true;
+      updateControls();
+      clearError();
+      fileMeta.textContent = 'Saving · ' + target.record.path;
+      let writeCompleted = false;
+      try {
+        const result = await gateway.write(target.record.path, bytes);
+        writeCompleted = true;
+        const savedFormat = { ...target.format, text: savedText };
+        // Keep the editing buffer intact until the replacement preview is ready too.
+        releasePreview();
+        renderPreview(target.record, bytes, result.size, readGeneration);
+        target.bytes = bytes;
+        target.size = result.size;
+        target.record.size = result.size;
+        target.record.mtimeUnixMs = result.mtimeUnixMs;
+        target.format = savedFormat;
+        if (selectedButton && selectedButton.sizeLabel) selectedButton.sizeLabel.textContent = bytesLabel(result.size);
+        leaveEditor();
+        fileMeta.textContent = 'Saved · ' + target.record.path + ' · ' + fileMeta.textContent;
+      } catch (error) {
+        fileMeta.textContent = 'Save failed · Unsaved editing buffer retained.';
+        showError(new Error(error.message + (error.ambiguous || writeCompleted ?
+          ' The file on disk may have changed. No automatic retry was made; saving again requires a new overwrite confirmation.' : '')));
+      } finally {
+        saving = false;
+        updateControls();
+      }
+    });
+
+    function clearError() { errorBox.hidden = true; errorBox.textContent = ''; }
+    function showError(error) {
+      errorBox.textContent = String(error.message || 'Unable to complete the request.').split(token || '\u0000').join('[redacted]');
+      errorBox.hidden = false;
+    }
+    function bytesLabel(size) {
+      const exact = size.toLocaleString() + ' bytes';
+      if (size < 1024) return exact;
+      return exact + ' (' + (size / (size < 1048576 ? 1024 : 1048576)).toFixed(1) + (size < 1048576 ? ' KiB)' : ' MiB)');
+    }
+    function releasePreview() {
+      preview.replaceChildren();
+      if (objectURL) { URL.revokeObjectURL(objectURL); objectURL = null; }
+    }
+    function cancelRead() {
+      ++readGeneration;
+      if (readController) readController.abort();
+      readController = null;
+      releasePreview();
+      viewer.removeAttribute('aria-busy');
+      if (selectedButton) selectedButton.setAttribute('aria-pressed', 'false');
+      selectedButton = null;
+      selected = null;
+      updateControls();
+    }
+    function showText(text) {
+      const pre = document.createElement('pre');
+      pre.textContent = text;
+      preview.append(pre);
+    }
+    function decodeText(bytes) {
+      const encoding = bytes[0] === 255 && bytes[1] === 254 ? 'utf-16le' :
+        bytes[0] === 254 && bytes[1] === 255 ? 'utf-16be' : 'utf-8';
+      return new TextDecoder(encoding).decode(bytes);
+    }
+    function showHex(bytes) {
+      const count = bytes.length;
+      const lines = [];
+      for (let offset = 0; offset < count; offset += 16) {
+        const row = bytes.subarray(offset, Math.min(offset + 16, count));
+        const hex = Array.from(row, byte => byte.toString(16).padStart(2, '0')).join(' ');
+        const ascii = Array.from(row, byte => byte >= 32 && byte <= 126 ? String.fromCharCode(byte) : '.').join('');
+        lines.push(offset.toString(16).padStart(8, '0') + '  ' + hex.padEnd(47, ' ') + '  ' + ascii);
+      }
+      if (!count) lines.push('(empty file)');
+      showText(lines.join('\n'));
+      return 'Complete hex preview.';
+    }
+    function renderPreview(record, bytes, size, generation) {
+      const kind = previewKind(record.name);
+      const summary = bytesLabel(size) + ' total · ' + bytes.length.toLocaleString() + ' bytes read. ';
+      if (kind === 'image') {
+        const extension = record.name.slice(record.name.lastIndexOf('.') + 1).toLowerCase();
+        const mime = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
+          webp: 'image/webp', bmp: 'image/bmp', avif: 'image/avif', ico: 'image/x-icon' }[extension];
+        objectURL = URL.createObjectURL(new Blob([bytes], { type: mime }));
+        const imageURL = objectURL;
+        const image = document.createElement('img');
+        image.alt = record.name;
+        image.onload = () => {
+          if (generation === readGeneration && objectURL === imageURL) fileMeta.textContent = summary + 'Complete image. Read-only: image files cannot be edited.';
+        };
+        image.onerror = () => {
+          if (generation !== readGeneration || objectURL !== imageURL) return;
+          releasePreview();
+          fileMeta.textContent = summary + 'Image could not be decoded by this browser. Read-only: image files cannot be edited.';
+          showText('Unsupported or invalid raster image.');
+        };
+        image.src = imageURL;
+        preview.append(image);
+        fileMeta.textContent = summary + 'Decoding image…';
+      } else if (kind === 'html') {
+        const frame = byId('html-frame').content.firstElementChild.cloneNode(true);
+        frame.title = 'Sandboxed HTML preview: ' + record.name;
+        frame.setAttribute('sandbox', '');
+        frame.setAttribute('referrerpolicy', 'no-referrer');
+        // First policy wins by intersection; later document policies cannot relax it.
+        // No allow-same-origin or allow-scripts: the document has an opaque origin.
+        const policy = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'";
+        frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + policy + '"><meta name="referrer" content="no-referrer"></head><body>' + decodeText(bytes) + '</body></html>';
+        preview.append(frame);
+        fileMeta.textContent = summary + 'Complete HTML · sandboxed, scripts and external resources blocked.';
+      } else if (kind === 'text') {
+        showText(decodeText(bytes));
+        fileMeta.textContent = summary + 'Complete text preview.';
+      } else {
+        const status = showHex(bytes);
+        fileMeta.textContent = summary + status;
+      }
+    }
+
+    async function openFile(record, button) {
+      if (!allowNavigation()) return;
+      clearError();
+      cancelRead();
+      const generation = readGeneration;
+      const controller = new AbortController();
+      readController = controller;
+      selectedButton = button;
+      button.setAttribute('aria-pressed', 'true');
+      fileName.textContent = record.name;
+      fileMeta.textContent = bytesLabel(record.size) + ' listed · Loading preview…';
+      viewer.setAttribute('aria-busy', 'true');
+      try {
+        const { bytes, size } = await gateway.read(record.path, { signal: controller.signal });
+        if (generation !== readGeneration) return;
+        renderPreview(record, bytes, size, generation);
+        describeEditability(record, bytes, size);
+      } catch (error) {
+        if (generation !== readGeneration) return;
+        if (error.name !== 'AbortError') {
+          releasePreview();
+          fileMeta.textContent = 'Preview failed.';
+          showError(error);
+        } else fileMeta.textContent = 'Preview cancelled.';
+      } finally {
+        if (generation === readGeneration) {
+          viewer.removeAttribute('aria-busy');
+          readController = null;
+        }
+      }
+    }
+
+    function entryButton(name, icon, detail) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'entry';
+      const glyph = document.createElement('span');
+      glyph.className = 'entry-icon';
+      glyph.setAttribute('aria-hidden', 'true');
+      glyph.textContent = icon;
+      const label = document.createElement('span');
+      label.className = 'entry-name';
+      label.textContent = name;
+      button.append(glyph, label);
+      if (detail) {
+        const metadata = document.createElement('span');
+        metadata.className = 'entry-size';
+        metadata.textContent = detail;
+        button.append(metadata);
+        button.sizeLabel = metadata;
+      }
+      const item = document.createElement('li');
+      item.append(button);
+      entries.append(item);
+      entryButtons.push(button);
+      return button;
+    }
+
+    async function openDirectory(path) {
+      if (!allowNavigation()) return;
+      clearError();
+      // An invalid new navigation still invalidates an earlier in-flight request.
+      const generation = ++listGeneration;
+      if (listController) listController.abort();
+      listController = null;
+      entries.removeAttribute('aria-busy');
+      cancelRead();
+      entries.replaceChildren();
+      entryButtons = [];
+      fileName.textContent = 'No file selected';
+      fileMeta.textContent = 'Select a file to preview its contents.';
+      let directory;
+      try { directory = normalizeDirectory(path); }
+      catch (error) { listStatus.textContent = 'Directory not opened.'; showError(error); return; }
+      currentDirectory = directory;
+      input.value = directory;
+      refresh.disabled = !token;
+      const controller = new AbortController();
+      listController = controller;
+      listStatus.textContent = 'Loading directory…';
+      entries.setAttribute('aria-busy', 'true');
+      try {
+        const records = await gateway.list(directory, { signal: controller.signal });
+        if (generation !== listGeneration) return;
+        const parent = parentDirectory(directory);
+        const up = entryButton('..', '↑', parent === directory ? 'root' : 'parent');
+        up.setAttribute('aria-label', parent === directory ? 'Parent directory (already at root)' : 'Open parent directory');
+        up.disabled = parent === directory;
+        up.isRoot = parent === directory;
+        up.addEventListener('click', () => openDirectory(parent));
+        const sorted = records.slice().sort((a, b) => {
+          if (a.kind !== b.kind) return a.kind === 'directory' ? -1 : 1;
+          return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+        });
+        for (const record of sorted) {
+          const isDirectory = record.kind === 'directory';
+          const button = entryButton(record.name, isDirectory ? '▸' : '·', isDirectory ? 'folder' : bytesLabel(record.size));
+          if (isDirectory) {
+            button.addEventListener('click', () => openDirectory(record.path));
+          } else {
+            button.setAttribute('aria-pressed', 'false');
+            button.addEventListener('click', () => openFile(record, button));
+          }
+        }
+        listStatus.textContent = records.length.toLocaleString() + ' entries' + (records.length ? '' : ' · Empty directory') + '.';
+      } catch (error) {
+        if (generation !== listGeneration) return;
+        listStatus.textContent = error.name === 'AbortError' ? 'Directory request cancelled.' : 'Directory could not be loaded.';
+        if (error.name !== 'AbortError') showError(error);
+      } finally {
+        if (generation === listGeneration) {
+          entries.removeAttribute('aria-busy');
+          listController = null;
+        }
+      }
+    }
+
+    byId('directory-form').addEventListener('submit', event => {
+      event.preventDefault();
+      openDirectory(input.value);
+    });
+    refresh.addEventListener('click', () => {
+      if (currentDirectory) openDirectory(currentDirectory);
+    });
+    if (!token) {
+      byId('launch-notice').hidden = false;
+      byId('open').disabled = true;
+      listStatus.textContent = 'Launch with the filesystem gateway to begin.';
+    }
+    updateControls();
+    addEventListener('beforeunload', event => {
+      if (saving || isDirty()) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    });
+    addEventListener('pagehide', () => {
+      ++listGeneration;
+      if (listController) listController.abort();
+      // Preserve a dirty buffer and all in-flight writes across bfcache suspension.
+      if (editing || saving) {
+        if (readController) { ++readGeneration; readController.abort(); readController = null; }
+        entries.removeAttribute('aria-busy');
+        return;
+      }
+      cancelRead();
+      clearError();
+      fileName.textContent = 'No file selected';
+      fileMeta.textContent = 'Select a file to preview its contents.';
+      entries.removeAttribute('aria-busy');
+      if (currentDirectory) listStatus.textContent = 'Refresh to reload this directory.';
+    });
+  })();
+  </script>
+</body>
+</html>
