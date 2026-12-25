@@ -1,24 +1,24 @@
 # zhapp server
 
 `zhapp` is a small Windows tool for running trusted HTML applications locally
-with a double-click — a lightweight cousin of Neutralino and an ultra-lightweight
-alternative to Electron. Point it at a `.zhapp`/`.zip` archive, a single
+with a double-click: a lightweight cousin of Neutralino and an ultra-lightweight
+alternative to Electron. The current version is **0.5**. Point it at a `.zhapp`/`.zip` archive, a single
 `.html` file, or nothing at all (which opens a launcher), and it starts a
 loopback-only server, opens the app in your browser or a native app window, and
-gives that app — and any agent driving it — controlled, permission-gated access
+gives that app (and any agent driving it) controlled, permission-gated access
 to the local filesystem, clipboard, and application storage. Because everything
 stays on `127.0.0.1`, there is nothing to install and nothing to deploy: copy
 `zhapp.exe` and your HTML file to any Windows machine and run it. It is native
 Win32 code built from the source in this directory (WDK 7.1
 `sources`/`makefile` format, legacy MSVCRT setting, C++03-compatible), and this
-document is its full specification — what it serves, how it launches, what its
+document is its full specification: what it serves, how it launches, what its
 HTTP gateway exposes, and how to build and test it.
 
 **Why zhapp instead of Electron or Neutralino?** The short answer is overhead.
 Electron ships a complete Chromium and Node.js runtime, so a trivial "open a
 window and read a file" app weighs hundreds of megabytes and takes seconds to
-start. zhapp is a single native executable of roughly 200 KB — about the size
-of one medium image — that drives whatever Chromium browser is already installed
+start. zhapp is a single native executable of roughly 200 KB (about the size
+of one medium image) that drives whatever Chromium browser is already installed
 on the machine. You can get remarkably close to the Electron feel without
 bundling anything extra: zhapp launches the page in Edge or Chrome through the
 browser's own `--app` option, which opens a chromeless desktop window with your
@@ -34,7 +34,7 @@ directories, moving and copying with progress, the Windows Recycle Bin for safe
 deletion, native open/save/folder-picker dialogs, clipboard text, and a small
 per-application storage file. Applications declare their intended filesystem
 access up front in a `.permissions` manifest, the user approves it through a
-native Windows dialog, and grants persist per application identity — so a zhapp
+native Windows dialog, and grants persist per application identity, so a zhapp
 app behaves like a real desktop program, not a webpage.
 
 The design deliberately avoids the classic pitfalls of browser-based local
@@ -49,7 +49,7 @@ depends on the installed Edge or Chrome), no Node.js main process (logic lives
 in the page), and a Windows-native host with a cross-platform lane for
 development only, not deployment.
 
-The current implementation:
+## Features
 
 - Opens a `.zhapp` or `.zip` archive from the command line.
 - Opens a single `.happ`, `.html`, or `.htm` file from the command line and serves that
@@ -137,17 +137,6 @@ The current implementation:
   power loss). The log contains the bearer token and should be treated as
   sensitive local diagnostic data.
 
-## Repository notes
-
-- `breaking-changes.md` is the running checklist of host-API changes that can
-  break an existing consumer; check it before porting a client.
-- `recycle-restore-investigation.md` consolidates the recycle/restore
-  investigation history and open questions (original handoff filenames are
-  kept in its section headers so citations from source comments resolve).
-- `clean.bat` stages regenerable intermediates (logs, build output,
-  bytecode caches, session backups) under `stagedTrash\` by moving, never
-  deleting. Executables are never staged.
-
 ## Example applications
 
 The `examples\` folder contains three standalone HTML applications that
@@ -155,17 +144,17 @@ exercise the server and gateway; each is a single self-contained HTML file
 with no framework, network assets, or build step. Detailed walkthroughs for
 each demo live in [`examples/README.md`](examples/README.md).
 
-- **File gateway demo** (`examples\file-browser.html`) — a minimal file
+- **File gateway demo** (`examples\file-browser.html`): a minimal file
   browser: enter an absolute Windows directory path and list, navigate, and
   view its files through the authenticated gateway. Run:
   `zhapp.exe examples\file-browser.html`
-- **Minimal API demo** (`examples\api-demo.html`) — an intentionally small,
+- **Minimal API demo** (`examples\api-demo.html`): an intentionally small,
   annotated smoke-test client covering every local API (lifecycle, storage,
   clipboard, pickers, filesystem mutations). Each control documents its
   request shape and returned metadata so an agent can copy the pattern
   without reading source code. Run:
   `zhapp.exe examples\api-demo.html`
-- **Photo organizer demo** (`examples\photo-organizer.html`) — a file-management
+- **Photo organizer demo** (`examples\photo-organizer.html`): a file-management
   demo with image thumbnails, renaming, moving, copying, and undo-enabled
   Recycle Bin deletes, with explicit confirmation for every destructive
   action. Run: `zhapp.exe examples\photo-organizer.html`
@@ -204,7 +193,7 @@ skipped reparse-point entries and per-entry failures (which never abort the
 copy), and one final end record with exact `entries`/`skipped`/`bytes`
 counts, so a `200` alone no longer means success for copy either. Recycle
 takes one or more paths (from a single file up to 256) in one request, handles
-both files and directories, and puts them in the Windows Recycle Bin — it
+both files and directories, and puts them in the Windows Recycle Bin. It
 **never permanently deletes them**. The response is
 `{"operation":"recycle","hostMs":N,"results":[...]}`, one result per path in
 request order, each either `{"source":...,"id":...}` or
@@ -213,7 +202,7 @@ anything is recycled, so a rejected request changes nothing. There is
 deliberately no `/__zhapp/fs/v1/delete` route in base builds; file-manager
 builds (`ZHAPP_FILE_MANAGER=1`) add it with an explicit recursive flag,
 alongside Recycle Bin listing, restore, and emptying, drive discovery, and
-shell launch routes — see [`API onboarding.md`](API%20onboarding.md) for the
+shell launch routes. See [`API onboarding.md`](API%20onboarding.md) for the
 contracts. Successful move responses include the operation, source,
 destination, and resulting size/modification metadata; copy ends with the
 NDJSON end record described above instead.
@@ -272,8 +261,8 @@ continue to apply; a zhapp grant does not elevate the process.
 Running `zhapp.exe` without a content argument opens the launcher configuration
 screen. Before showing that screen, a renamed executable automatically looks
 beside it for matching content: `NAME.zhapp` first, then `NAME.happ` (a raw
-HTML application). If neither file exists, it opens the configuration screen;
-it does not open the old file picker automatically. The screen provides
+HTML application). If neither file exists, it opens the configuration screen.
+The screen provides
 browser choices (Automatic, Edge, Chrome, System default, or Tabless),
 windowing mode (Desktop window or Browser window), and window size (Manual
 size, Maximized, or Full screen). **Desktop window** is the default
@@ -439,6 +428,8 @@ The exact upstream tag, commit, URL, and license notice are recorded in
 `vendor\README.txt` and `vendor\LICENSE.txt`.  This release was selected for
 its explicit MSVC 2008 fixes and C/C++03-friendly implementation, which keeps
 the dependency suitable for WDK 7.1 / VC9.
+
+## Development options and gateway notes
 
 Useful development options are:
 
@@ -664,6 +655,17 @@ python3 cross-platform/zhapp.py examples/file-browser.html --root "$PWD" \
   --no-browser --picker-path open=/tmp/input.txt \
   --picker-path folder=/tmp --picker-path save=/tmp/output.txt
 ```
+
+## Repository notes
+
+- `breaking-changes.md` is the running checklist of host-API changes that can
+  break an existing consumer; check it before porting a client.
+- `recycle-restore-investigation.md` consolidates the recycle/restore
+  investigation history and open questions (original handoff filenames are
+  kept in its section headers so citations from source comments resolve).
+- `clean.bat` stages regenerable intermediates (logs, build output,
+  bytecode caches, session backups) under `stagedTrash\` by moving, never
+  deleting. Executables are never staged.
 
 ## Deploy the demos
 
