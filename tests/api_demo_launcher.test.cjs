@@ -10,7 +10,7 @@ const launcher = fs.readFileSync(`${__dirname}/../test-api-demo.bat`, 'utf8');
 test('API demo launcher is project-relative and uses the authenticated ready URL', () => {
   assert.match(launcher, /set "PROJECT_DIR=%~dp0"/i);
   assert.match(launcher, /set "READY_FILE=%TEMP%\\zhapp-api-demo-%RANDOM%-%RANDOM%\.ready"/i);
-  assert.match(launcher, /start "" \/b "%PROJECT_DIR%zhapp\.exe" "%PROJECT_DIR%examples\\api-demo\.html" --fs-gateway --no-browser --port 0 --ready-file "%READY_FILE%"/i);
+  assert.match(launcher, /start "" \/b "%PROJECT_DIR%zhapp\.exe" "%PROJECT_DIR%examples\\api-demo\.html" --no-browser --port 0 --ready-file "%READY_FILE%"/i);
   assert.match(launcher, /if exist "%READY_FILE%" goto ready/i);
   assert.match(launcher, /for \/f "usebackq delims=" %%U in \("%READY_FILE%"\)/i);
   assert.match(launcher, /start "" "!launchUrl!"/i);

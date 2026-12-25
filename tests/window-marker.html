@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>window-marker static title</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; max-width: 46em; margin: 2em auto; padding: 0 1em; }
+  #log { border: 1px solid #888; padding: 0.5em 1em; min-height: 8em; }
+  #log li { margin: 0.2em 0; word-break: break-all; }
+  #verdict { font-weight: bold; font-size: 1.2em; }
+  code { background: #eee; padding: 0 0.3em; }
+</style>
+</head>
+<body>
+<h1>Window-marker manual test (A1)</h1>
+<p>
+  This page sets its title from JavaScript after load and follows the exact
+  window-identification recipe from <code>API onboarding.md</code>. Its static
+  <code>&lt;title&gt;</code> differs from every title it sets at runtime, so a
+  <code>window-gone</code> exit after closing this window proves the marker
+  path adopted it — the title sniffer can never match.
+</p>
+<p>Current <code>document.title</code>: <code id="live-title"></code></p>
+<p id="verdict">Running…</p>
+<ol id="log"></ol>
+<p><button id="again" type="button">Run again</button></p>
+<h2>How to run</h2>
+<ol>
+  <li>Build: <code>make.bat -cZ</code>.</li>
+  <li>Run <code>zhapp.exe tests\window-marker.html --browser edge</code>,
+    then again with <code>--browser chrome</code>.</li>
+  <li>Read the verdict below: <code>matched:true</code> is expected, and the
+    window title must end as the fixed string.</li>
+  <li>Close the app window with the X button. zhapp should exit within a
+    couple of seconds; <code>zhapp-shutdown.log</code> beside
+    <code>zhapp.exe</code> must show <code>reason=window-gone</code>.</li>
+  <li>Record what each browser showed for the window text while the marker
+    was set (any <code> - Microsoft Edge</code>-style suffix), and report it
+    with the verdict.</li>
+</ol>
+<script>
+(function () {
+  'use strict';
+
+  var FIXED_TITLE = 'zhapp marker test — fixed title';
+  var log = document.getElementById('log');
+  var verdict = document.getElementById('verdict');
+  var liveTitle = document.getElementById('live-title');
+
+  function tokenFromHash() {
+    var hash = window.location.hash || '';
+    var text = hash.charAt(0) === '#' ? hash.slice(1) : hash;
+    var parts = text ? text.split('&') : [];
+    for (var i = 0; i < parts.length; i++) {
+      var equals = parts[i].indexOf('=');
+      var name = equals < 0 ? parts[i] : parts[i].slice(0, equals);
+      try { name = decodeURIComponent(name.replace(/\+/g, ' ')); }
+      catch (e) { /* keep raw */ }
+      if (name === 'zhapp_token') {
+        var value = equals < 0 ? '' : parts[i].slice(equals + 1);
+        try { return decodeURIComponent(value.replace(/\+/g, ' ')); }
+        catch (e) { return value; }
+      }
+    }
+    return '';
+  }
+
+  function randomMarker() {
+    var alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
+    var bytes = new Uint8Array(24);
+    window.crypto.getRandomValues(bytes);
+    var marker = 'zhapp-';
+    for (var i = 0; i < bytes.length; i++) marker += alphabet[bytes[i] & 63];
+    return marker;
+  }
+
+  function say(text) {
+    var item = document.createElement('li');
+    item.textContent = text;
+    log.appendChild(item);
+    liveTitle.textContent = document.title;
+  }
+
+  async function run() {
+    log.textContent = '';
+    verdict.textContent = 'Running…';
+    var token = tokenFromHash();
+    if (!token) {
+      say('No zhapp_token in the URL fragment. Open this page through zhapp.exe, not directly.');
+      verdict.textContent = 'No token — cannot run.';
+      return;
+    }
+    say('Token present in fragment (not shown).');
+    var marker = randomMarker();
+    say('Marker: ' + marker);
+    document.title = marker;
+    say('document.title set to the marker.');
+    var started = Date.now();
+    var data;
+    try {
+      var response = await fetch('/__zhapp/window?id=' + marker, {
+        method: 'GET', mode: 'same-origin', credentials: 'omit',
+        cache: 'no-store', redirect: 'error',
+        headers: { Authorization: 'Bearer ' + token }
+      });
+      data = await response.json();
+    } catch (error) {
+      say('Fetch failed: ' + error);
+      verdict.textContent = 'Fetch failed.';
+      document.title = FIXED_TITLE;
+      liveTitle.textContent = document.title;
+      return;
+    }
+    var elapsed = Date.now() - started;
+    say('Response in ' + elapsed + ' ms: ' + JSON.stringify(data));
+    document.title = FIXED_TITLE;
+    say('document.title set to the fixed string.');
+    liveTitle.textContent = document.title;
+    if (data && data.matched === true) {
+      verdict.textContent = 'matched:true in ' + elapsed + ' ms — close this window; zhapp should exit with reason=window-gone.';
+    } else {
+      verdict.textContent = 'matched:false (' + JSON.stringify(data) + ') — the sniffer remains the fallback.';
+    }
+  }
+
+  document.getElementById('again').addEventListener('click', run);
+  liveTitle.textContent = document.title;
+  run();
+})();
+</script>
+</body>
+</html>

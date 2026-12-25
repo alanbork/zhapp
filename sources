@@ -18,17 +18,27 @@ USE_MSVCRT=1
 # Windows file callback, so miniz's stdio archive helpers are unnecessary too.
 C_DEFINES=$(C_DEFINES) -DMINIZ_NO_TIME -DMINIZ_NO_STDIO
 
+# File-manager trust escalation (drives, permanent delete, bin management,
+# shell actions, exec, capabilities).  Off by default; set
+# ZHAPP_FILE_MANAGER=1 in the environment to enable it for this build.
+!IF "$(ZHAPP_FILE_MANAGER)" == "1"
+C_DEFINES=$(C_DEFINES) -DZHAPP_FILE_MANAGER=1
+!ENDIF
+
 # The application is split into a small GUI/server entry point, the
 # permission-controlled filesystem gateway, and the ZIP adapter.  miniz is compiled as C because
 # its upstream release is plain C.
 SOURCES=zhapp.cpp \
+    debug_log.cpp \
     zip_archive.cpp \
     fs_gateway.cpp \
+    fs_shell.cpp \
     miniz.c \
     zhapp.rc
 
 # These import libraries cover the Win32 GUI process, shell/browser launching,
-# and the Winsock2 API expected by the eventual server implementation.
+# the Winsock2 API expected by the eventual server implementation, and the
+# version-resource query used by --version.
 TARGETLIBS=\
     $(SDK_LIB_PATH)\kernel32.lib \
     $(SDK_LIB_PATH)\user32.lib \
@@ -36,4 +46,23 @@ TARGETLIBS=\
     $(SDK_LIB_PATH)\ole32.lib \
     $(SDK_LIB_PATH)\comdlg32.lib \
     $(SDK_LIB_PATH)\advapi32.lib \
-    $(SDK_LIB_PATH)\ws2_32.lib
+    $(SDK_LIB_PATH)\ws2_32.lib \
+    $(SDK_LIB_PATH)\version.lib
+
+# Shell-interface IDs for the file-manager build (IFileOperation, bin
+# folder IDs).  Linked only when the escalation is enabled.
+!IF "$(ZHAPP_FILE_MANAGER)" == "1"
+TARGETLIBS=$(TARGETLIBS) $(SDK_LIB_PATH)\uuid.lib
+!ENDIF
+
+# The gateway's worker threads carry two Request structs (~170 KB each) plus
+# buffers through the native-open chain, which ran just under the default
+# reserve and overflowed (STATUS_STACK_OVERFLOW) once the mtime fields were
+# added.  This must be LINKER_STACKSIZE, not LINKER_FLAGS: makefile.new appends
+# its own /STACK built from DEFAULT_STACKRESERVE and DEFAULT_STACKCOMMIT after
+# LINKER_FLAGS, and the last /STACK wins (verified with link /dump: the x64
+# default 0x80000 overrode a /STACK in LINKER_FLAGS).  The DEFAULT_ variables
+# can't be overridden here because amd64mk.inc assigns them unconditionally,
+# but LINKER_STACKSIZE is guarded by ifndef, so defining it suppresses the
+# default.
+LINKER_STACKSIZE=/STACK:0x200000,0x8000

@@ -1,0 +1,12 @@
+{
+  "name": "zhapp-offline-checks",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline checks for the portable zhapp application",
+  "engines": {
+    "node": "24.22.0"
+  },
+  "scripts": {
+    "test": "python3 tests/portable_server_test.py"
+  }
+}

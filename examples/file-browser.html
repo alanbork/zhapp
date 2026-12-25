@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer">
   <!-- Establish a fragment-free base before locking it: srcdoc must not inherit the capability fragment via its fallback base URL. -->
   <base href="/">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data: blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data: blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>File browser · zhapp</title>
   <style>
     :root { color-scheme: light dark; font-family: system-ui, sans-serif; background: #f4f6f8; color: #202b3c; }
@@ -112,66 +112,11 @@
     </section>
   </main>
   <template id="html-frame"><iframe sandbox="" referrerpolicy="no-referrer" title="Sandboxed HTML preview"></iframe></template>
+  <script src="/__zhapp/runtime.js"></script>
   <script>
   (() => {
     'use strict';
     const LAUNCH = 'zhapp.exe examples\\file-browser.html';
-    const KEEP_ALIVE_PATH = '/__zhapp/ping';
-    const DEFAULT_IDLE_TIMEOUT_SECONDS = 60 * 60;
-
-    function positiveSeconds(value) {
-      const seconds = typeof value === 'number' ? value : Number(value);
-      return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
-    }
-
-    function readyIdleTimeoutSeconds() {
-      let value = 0;
-      if (typeof location !== 'undefined' && location.hash) {
-        const metadata = new URLSearchParams(location.hash.slice(1));
-        value = positiveSeconds(metadata.get('zhapp_idle_timeout') || metadata.get('zhapp_idle_seconds'));
-      }
-      if (!value && typeof location !== 'undefined' && location.search) {
-        const metadata = new URLSearchParams(location.search.slice(1));
-        value = positiveSeconds(metadata.get('zhapp_idle_timeout') || metadata.get('zhapp_idle_seconds'));
-      }
-      if (!value && typeof document !== 'undefined' && typeof document.querySelector === 'function') {
-        const meta = document.querySelector('meta[name="zhapp-idle-timeout"], meta[name="zhapp-idle-seconds"]');
-        value = positiveSeconds(meta && meta.getAttribute('content'));
-      }
-      if (!value && typeof document !== 'undefined' && document.documentElement) {
-        value = positiveSeconds(document.documentElement.getAttribute('data-zhapp-idle-timeout'));
-      }
-      const ready = globalThis.__ZHAPP_READY__ || globalThis.zhappReady || globalThis.ZhappReady;
-      if (!value && ready && typeof ready === 'object') {
-        value = positiveSeconds(ready.idleTimeoutSeconds || ready.idleSeconds || ready.idleTimeout);
-        if (!value) value = positiveSeconds(ready.idleTimeoutMs) / 1000;
-      }
-      return value || DEFAULT_IDLE_TIMEOUT_SECONDS;
-    }
-
-    function startKeepAlive(timeoutSeconds, fetchImpl = globalThis.fetch, timers = globalThis) {
-      const intervalMs = positiveSeconds(timeoutSeconds) * 500;
-      if (!intervalMs || typeof fetchImpl !== 'function' || !timers ||
-          typeof timers.setInterval !== 'function') return () => {};
-      let stopped = false;
-      const ping = () => {
-        if (stopped) return;
-        try {
-          const pending = fetchImpl(KEEP_ALIVE_PATH, {
-            method: 'GET', mode: 'same-origin', credentials: 'omit', redirect: 'error',
-            cache: 'no-store', referrerPolicy: 'no-referrer'
-          });
-          if (pending && typeof pending.catch === 'function') pending.catch(() => {});
-        } catch (_) { /* A closing browser or server must not affect the demo. */ }
-      };
-      const timer = timers.setInterval(ping, intervalMs);
-      return () => {
-        if (stopped) return;
-        stopped = true;
-        if (typeof timers.clearInterval === 'function') timers.clearInterval(timer);
-      };
-    }
-
     // Roots are parsed explicitly: never involve a process working directory.
     function splitAbsolute(value) {
       if (typeof value !== 'string' || !value || /[\x00-\x1f\x7f]/.test(value)) {
@@ -228,6 +173,7 @@
     function parseListing(text) {
       if (typeof text !== 'string') throw new Error('Invalid directory response: expected NDJSON.');
       const records = [];
+      const warnings = [];
       let ended = false;
       for (const line of text.split(/\r?\n/)) {
         if (!line.trim()) continue;
@@ -245,6 +191,19 @@
           ended = true;
           continue;
         }
+        if (record.type === 'error') {
+          const code = typeof record.code === 'string' && record.code ? record.code : 'unknown';
+          const message = typeof record.message === 'string' && record.message ? record.message : 'The listing did not complete.';
+          throw new Error('Directory listing aborted (' + code + '): ' + message);
+        }
+        if (record.type === 'warning') {
+          if (typeof record.code !== 'string' || !record.code || typeof record.path !== 'string' || !record.path) {
+            throw new Error('Invalid directory response: malformed warning record.');
+          }
+          normalizeDirectory(record.path);
+          warnings.push({ code: record.code, path: record.path, message: typeof record.message === 'string' ? record.message : '' });
+          continue;
+        }
         if (record.type !== undefined || !['file', 'directory'].includes(record.kind) ||
             typeof record.name !== 'string' || !record.name || /[\\/]/.test(record.name) ||
             record.name === '.' || record.name === '..' ||
@@ -256,6 +215,7 @@
         records.push(record);
       }
       if (!ended) throw new Error('Incomplete directory response: missing final end record.');
+      records.warnings = warnings;
       return records;
     }
 
@@ -335,12 +295,17 @@
                 detail = [data.error.code, data.error.message].filter(item => typeof item === 'string').join(': ');
               }
             } catch (_) { /* Non-JSON error pages still get a useful HTTP status. */ }
-            throw new Error('Gateway HTTP ' + response.status + (detail ? ' — ' + detail : '.'));
+            const failure = new Error('Gateway HTTP ' + response.status + (detail ? ' — ' + detail : '.'));
+            failure.status = response.status;
+            throw failure;
           }
           return response;
         } catch (error) {
           if (error && error.name === 'AbortError') throw error;
-          throw new Error(safeMessage(error));
+          const failure = new Error(safeMessage(error));
+          // Preserve the status so callers branch on 412 instead of message text.
+          if (error && Number.isInteger(error.status)) failure.status = error.status;
+          throw failure;
         }
       }
       function post(operation, body, signal) {
@@ -360,7 +325,7 @@
             throw new Error(safeMessage(error));
           }
         },
-        async write(path, bytes, { signal } = {}) {
+        async write(path, bytes, { signal, mtime = null } = {}) {
           if (typeof token !== 'string' || !token) throw new Error('Missing gateway token. Launch with ' + LAUNCH);
           normalizeDirectory(path);
           if (!(bytes instanceof Uint8Array)) throw new Error('Write requires Uint8Array bytes.');
@@ -368,20 +333,30 @@
           for (const byte of new TextEncoder().encode(path)) binaryPath += String.fromCharCode(byte);
           const encodedPath = btoa(binaryPath).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
           try {
-            const response = await request('write', { method: 'PUT', signal, body: bytes,
-              headers: { 'Content-Type': 'application/octet-stream', 'X-Zhapp-Path': encodedPath,
-                'X-Zhapp-Write-Mode': 'replace' } });
+            const headers = { 'Content-Type': 'application/octet-stream', 'X-Zhapp-Path': encodedPath,
+                'X-Zhapp-Write-Mode': 'replace' };
+            if (mtime !== null) headers['X-Zhapp-Mtime'] = String(mtime);
+            const response = await request('write', { method: 'PUT', signal, body: bytes, headers });
             const result = await response.json();
             if (!result || !Number.isSafeInteger(result.bytesWritten) || result.bytesWritten !== bytes.length ||
                 !Number.isSafeInteger(result.size) || result.size !== bytes.length ||
-                !Number.isSafeInteger(result.mtimeUnixMs) || result.mtimeUnixMs < 0) {
-              throw new Error('Invalid gateway write response: expected exact bytesWritten, size and a valid mtimeUnixMs.');
+                !Number.isSafeInteger(result.mtime) || result.mtime < 0) {
+              throw new Error('Invalid gateway write response: expected exact bytesWritten, size and a valid mtime.');
             }
-            return { bytesWritten: result.bytesWritten, size: result.size, mtimeUnixMs: result.mtimeUnixMs };
+            return { bytesWritten: result.bytesWritten, size: result.size, mtime: result.mtime };
           } catch (error) {
             const failure = new Error(safeMessage(error));
-            // After dispatch even an interrupted or malformed response cannot prove the disk is unchanged.
-            failure.ambiguous = true;
+            if (error && error.status === 412) {
+              // A 412 is a proven no-op: the server rejected the write before
+              // touching the disk, so the buffer on screen still matches disk.
+              failure.status = 412;
+              failure.conflict = true;
+              failure.message = 'The file changed on disk after it was read, so nothing was written. ' +
+                'Refresh the listing and reopen the file before saving again.';
+            } else {
+              // After dispatch even an interrupted or malformed response cannot prove the disk is unchanged.
+              failure.ambiguous = true;
+            }
             throw failure;
           }
         },
@@ -407,8 +382,7 @@
 
     globalThis.FileBrowser = {
       normalizeDirectory, parentDirectory, parseListing, previewKind, createGateway,
-      decodeEditable, encodeEdited, positiveSeconds, readyIdleTimeoutSeconds, startKeepAlive,
-      KEEP_ALIVE_PATH, DEFAULT_IDLE_TIMEOUT_SECONDS
+      decodeEditable, encodeEdited
     };
     if (typeof document === 'undefined') return;
     const byId = id => document.getElementById(id);
@@ -428,7 +402,6 @@
     const editorPanel = byId('editor-panel');
     const token = new URLSearchParams(location.hash.slice(1)).get('zhapp_token') || '';
     const gateway = createGateway(token);
-    startKeepAlive(readyIdleTimeoutSeconds());
     let currentDirectory = '';
     let listGeneration = 0, readGeneration = 0;
     let listController = null, readController = null, objectURL = null;
@@ -520,7 +493,7 @@
       fileMeta.textContent = 'Saving · ' + target.record.path;
       let writeCompleted = false;
       try {
-        const result = await gateway.write(target.record.path, bytes);
+        const result = await gateway.write(target.record.path, bytes, { mtime: target.record.mtime ?? null });
         writeCompleted = true;
         const savedFormat = { ...target.format, text: savedText };
         // Keep the editing buffer intact until the replacement preview is ready too.
@@ -529,13 +502,13 @@
         target.bytes = bytes;
         target.size = result.size;
         target.record.size = result.size;
-        target.record.mtimeUnixMs = result.mtimeUnixMs;
+        target.record.mtime = result.mtime;
         target.format = savedFormat;
         if (selectedButton && selectedButton.sizeLabel) selectedButton.sizeLabel.textContent = bytesLabel(result.size);
         leaveEditor();
         fileMeta.textContent = 'Saved · ' + target.record.path + ' · ' + fileMeta.textContent;
       } catch (error) {
-        fileMeta.textContent = 'Save failed · Unsaved editing buffer retained.';
+      fileMeta.textContent = (error.conflict ? 'Save blocked · ' : 'Save failed · ') + 'Unsaved editing buffer retained.';
         showError(new Error(error.message + (error.ambiguous || writeCompleted ?
           ' The file on disk may have changed. No automatic retry was made; saving again requires a new overwrite confirmation.' : '')));
       } finally {
@@ -739,7 +712,9 @@
             button.addEventListener('click', () => openFile(record, button));
           }
         }
-        listStatus.textContent = records.length.toLocaleString() + ' entries' + (records.length ? '' : ' · Empty directory') + '.';
+        const skipped = records.warnings ? records.warnings.length : 0;
+        listStatus.textContent = records.length.toLocaleString() + ' entries' + (records.length ? '' : ' · Empty directory') +
+          (skipped ? ' · ' + skipped + ' folder(s) skipped' : '') + '.';
       } catch (error) {
         if (generation !== listGeneration) return;
         listStatus.textContent = error.name === 'AbortError' ? 'Directory request cancelled.' : 'Directory could not be loaded.';

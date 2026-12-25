@@ -34,7 +34,53 @@ test('entrypoint permission manifests are loaded before browser launch', () => {
   assert.ok(source.indexOf('RequestPermission(folderUtf8') < source.indexOf('open_browser(&app)'));
 });
 
-test('request-time fallback attempts input-queue attachment', () => {
-  assert.match(source, /AttachThreadInput\(currentThread, foregroundThread, TRUE\)/);
-  assert.match(source, /AttachThreadInput\(currentThread, foregroundThread, FALSE\)/);
+test('native file dialogs use the existing synchronous UI-thread bridge', () => {
+  assert.match(source, /WM_ZHAPP_NATIVE_DIALOG = WM_APP \+ 3;/);
+  assert.match(source, /SetNativeDialogCallback\(show_native_dialog, &app\)/);
+  assert.match(source, /SendMessageW\(app->window, WM_ZHAPP_NATIVE_DIALOG/);
+  assert.match(source, /GetOpenFileNameW\(&dialog\)/);
+  assert.match(source, /GetSaveFileNameW\(&dialog\)/);
+  assert.match(source, /SHBrowseForFolderW\(&browse\)/);
+});
+
+test('native file dialogs accept bounded NUL-separated filters and keep All files as fallback', () => {
+  assert.match(source, /filterUtf8Length/);
+  assert.match(source, /utf8_filter_to_wide/);
+  assert.match(source, /L"All files \(\*\.\*\)\\0\*\.\*\\0\\0"/);
+  assert.match(source, /dialog\.nFilterIndex = 1/);
+});
+
+test('allow launch option states the complete capability policy', () => {
+  assert.match(source, /L"--allow"/);
+  assert.match(source, /--allow SPEC/);
+  assert.match(source, /parse_allow_spec/);
+  assert.match(source, /options->hasAllowSpec = true/);
+  assert.match(source, /app->options\.hasAllowSpec/);
+  assert.match(source, /SetAllowedAccess\(app\.options\.allowAccess\)/);
+  assert.doesNotMatch(source, /--fs-gateway/);
+  assert.doesNotMatch(source, /--auto-approve/);
+  assert.doesNotMatch(source, /--allow-read/);
+  assert.doesNotMatch(source, /--allow-write/);
+  assert.doesNotMatch(source, /--allow-exec/);
+});
+
+test('file-manager builds approve named capabilities without prompting', () => {
+  assert.match(source, /PermissionExec/);
+  assert.match(source, /ID_PERMISSION_EXEC/);
+  assert.match(source, /L"Run programs"/);
+  assert.match(source, /"exec"/);
+  assert.match(source, /"all_drives"/);
+  const header = fs.readFileSync(`${__dirname}/../fs_gateway.h`, 'utf8');
+  assert.match(header, /PermissionExec = 4/);
+  assert.match(header, /PermissionAllDrives = 3/);
+});
+
+test('native dialog routes stay inside the authenticated filesystem gateway', () => {
+  const gateway = fs.readFileSync(`${__dirname}/../fs_gateway.cpp`, 'utf8');
+  assert.match(gateway, /\/__zhapp\/fs\/v1\/open/);
+  assert.match(gateway, /\/__zhapp\/fs\/v1\/save/);
+  assert.match(gateway, /\/__zhapp\/fs\/v1\/folder/);
+  assert.match(gateway, /dialog_cancelled/);
+  assert.match(gateway, /NativeDialogCallback/);
+  assert.doesNotMatch(gateway, /IFileOpenDialog|CoCreateInstance/);
 });

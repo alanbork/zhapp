@@ -12,6 +12,8 @@ const generator = fs.readFileSync(`${root}/scripts/generate_icon.py`, 'utf8');
 
 test('native app declares high DPI awareness and embeds the Z icon', () => {
   assert.match(manifest, /<dpiAware[^>]*>true<\/dpiAware>/);
+  assert.match(manifest, /supportedOS Id="\{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a\}"/);
+  assert.match(manifest, /requestedExecutionLevel level="asInvoker"/);
   assert.match(resource, /IDI_ZHAPP\s+ICON\s+"zhapp\.ico"/);
   assert.match(resource, /RT_MANIFEST\s+"zhapp\.manifest"/);
   assert.match(cpp, /LoadIconW\(app->instance, MAKEINTRESOURCEW\(IDI_ZHAPP\)\)/);

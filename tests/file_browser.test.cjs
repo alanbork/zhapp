@@ -9,22 +9,21 @@ const vm = require('node:vm');
 
 const html = fs.readFileSync(`${__dirname}/../examples/file-browser.html`, 'utf8');
 const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)];
-assert.ok(scripts.length, 'the demo must contain its own inline JavaScript');
+assert.equal(scripts.length, 2, 'the demo must load the built-in runtime before its inline application script');
+assert.match(scripts[0][1], /src=["']\/__zhapp\/runtime\.js["']/i);
+assert.doesNotMatch(scripts[1][1], /\bsrc\s*=/i);
 const context = vm.createContext({
   TextDecoder, TextEncoder, Uint8Array, ArrayBuffer, URL, URLSearchParams,
   Headers, AbortController, console, btoa,
 });
-for (const [, attributes, source] of scripts) {
-  assert.doesNotMatch(attributes, /\bsrc\s*=/i, 'scripts must be self-contained');
-  vm.runInContext(source, context, { filename: 'file-browser.html', timeout: 2000 });
-}
+vm.runInContext(scripts[1][2], context, { filename: 'file-browser.html', timeout: 2000 });
 const api = context.FileBrowser;
 assert.ok(api, 'the inline script must export globalThis.FileBrowser without a document');
 const plain = value => JSON.parse(JSON.stringify(value));
 const record = (overrides = {}) => ({
   path: 'C:/demo/caf\u00e9 #100% & notes.txt',
   name: 'caf\u00e9 #100% & notes.txt', kind: 'file', size: 17,
-  mtimeUtc: '2026-10-17T12:34:56.000Z', mtimeUnixMs: 1792240496000,
+  mtimeUtc: '2026-10-17T12:34:56.000Z', mtime: 1792240496000,
   ...overrides,
 });
 const listing = records => records.map(JSON.stringify).join('\n') +
@@ -44,44 +43,16 @@ const response = ({ text = '', bytes = [], status = 200, headers = {} } = {}) =>
 
 test('public API has no client-side preview cap', () => {
   for (const name of ['normalizeDirectory', 'parentDirectory', 'parseListing',
-    'previewKind', 'createGateway', 'positiveSeconds', 'readyIdleTimeoutSeconds',
-    'startKeepAlive']) assert.equal(typeof api[name], 'function', name);
+    'previewKind', 'createGateway', 'decodeEditable', 'encodeEdited']) {
+    assert.equal(typeof api[name], 'function', name);
+  }
   assert.equal(Object.hasOwn(api, 'MAX_PREVIEW_BYTES'), false);
   assert.equal(vm.runInContext('typeof document', context), 'undefined');
 });
 
-test('keep-alive uses ready idle metadata and pings at half the timeout', async () => {
-  const calls = [];
-  let intervalCallback;
-  let cleared;
-  const stop = api.startKeepAlive(120, async (...args) => {
-    calls.push(args);
-    return response();
-  }, {
-    setInterval(callback, delay) { intervalCallback = callback; assert.equal(delay, 60000); return 17; },
-    clearInterval(timer) { cleared = timer; },
-  });
-  assert.equal(calls.length, 0);
-  intervalCallback();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0][0], '/__zhapp/ping');
-  assert.deepEqual(JSON.parse(JSON.stringify(calls[0][1])), {
-    method: 'GET', mode: 'same-origin', credentials: 'omit', redirect: 'error',
-    cache: 'no-store', referrerPolicy: 'no-referrer'
-  });
-  stop();
-  assert.equal(cleared, 17);
-  assert.equal(api.positiveSeconds('0'), 0);
-  assert.equal(api.positiveSeconds('-1'), 0);
-  assert.equal(api.positiveSeconds('120'), 120);
-  context.location = { hash: '#zhapp_token=test-capability&zhapp_idle_timeout=90', search: '' };
-  assert.equal(api.readyIdleTimeoutSeconds(), 90);
-  context.location = { hash: '', search: '?zhapp_idle_seconds=45' };
-  assert.equal(api.readyIdleTimeoutSeconds(), 45);
-  context.location = { hash: '', search: '' };
-  context.__ZHAPP_READY__ = { idleTimeoutMs: 30000 };
-  assert.equal(api.readyIdleTimeoutSeconds(), 30);
+test('markup delegates keep-alive to the built-in runtime', () => {
+  assert.match(html, /script-src 'self' 'unsafe-inline'/);
+  assert.doesNotMatch(html, /startKeepAlive|setInterval|\/__zhapp\/ping/);
 });
 
 test('normalizeDirectory canonicalizes absolute drive, UNC and extended paths', () => {
@@ -143,6 +114,16 @@ test('parseListing rejects truncation, malformed records and inconsistent end co
     listing([record({ size: -1 })]), listing([record({ size: '17' })])]) {
     assert.throws(() => api.parseListing(text), undefined, text);
   }
+});
+
+test('parseListing skips warning records and reports error records', () => {
+  const warning = { type: 'warning', code: 'access_denied', path: 'C:/demo/denied', message: 'Access to the folder was denied.' };
+  const parsed = api.parseListing(JSON.stringify(record()) + '\n' + JSON.stringify(warning) + '\n' + JSON.stringify({ type: 'end', count: 1 }) + '\n');
+  assert.deepEqual(plain(parsed), [record()]);
+  assert.deepEqual(plain(parsed.warnings), [{ code: 'access_denied', path: 'C:/demo/denied', message: 'Access to the folder was denied.' }]);
+  assert.throws(() => api.parseListing(JSON.stringify(record()) + '\n' + JSON.stringify({ type: 'error', code: 'encoding_error', message: 'Could not encode a filename.' }) + '\n'), /encoding_error.*Could not encode a filename/);
+  assert.throws(() => api.parseListing(JSON.stringify({ type: 'warning', code: 'access_denied' }) + '\n' + JSON.stringify({ type: 'end', count: 0 }) + '\n'), /warning/i);
+  assert.deepEqual(plain(api.parseListing(JSON.stringify({ type: 'end', count: 0 }) + '\n').warnings), []);
 });
 
 test('previewKind selects safe text, HTML, raster image and binary previews', () => {
@@ -267,7 +248,7 @@ test('gateway reports JSON errors clearly and propagates abort failures', async 
   }
 });
 
-test('demo security markup isolates HTML and renders names as text with no external assets', () => {
+test('demo security markup isolates HTML and renders names as text with only the built-in runtime asset', () => {
   const attributes = source => Object.fromEntries([...source.matchAll(
     /([^\s=<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g,
   )].map(match => [match[1].toLowerCase(), match[2] ?? match[3] ?? match[4] ?? '']));
@@ -289,7 +270,8 @@ test('demo security markup isolates HTML and renders names as text with no exter
   }
   for (const { tag, attrs } of tags) {
     const asset = attrs.src || (tag === 'link' ? attrs.href : '');
-    assert.ok(!asset || /^(?:data:|blob:)/i.test(asset), 'all assets must be inline');
+    assert.ok(!asset || /^(?:data:|blob:)/i.test(asset) ||
+      (tag === 'script' && asset === '/__zhapp/runtime.js'), 'only the built-in runtime may be external');
   }
   const source = scripts.map(match => match[2]).join('\n');
   assert.match(source, /\.textContent\b/, 'untrusted labels/previews must use textContent');
@@ -490,10 +472,10 @@ test('gateway replaces exact raw bytes with an authenticated UTF-8 base64url pat
   const signal = new AbortController().signal;
   const gateway = api.createGateway('test-capability', async (...args) => {
     calls.push(args);
-    return response({ text: JSON.stringify({ bytesWritten: bytes.length, size: bytes.length, mtimeUnixMs: 123 }) });
+    return response({ text: JSON.stringify({ bytesWritten: bytes.length, size: bytes.length, mtime: 123 }) });
   });
-  assert.deepEqual(plain(await gateway.write(target, bytes, { signal })),
-    { bytesWritten: bytes.length, size: bytes.length, mtimeUnixMs: 123 });
+  assert.deepEqual(plain(await gateway.write(target, bytes, { signal, mtime: 456 })),
+    { bytesWritten: bytes.length, size: bytes.length, mtime: 123 });
   const [url, options] = calls[0];
   assert.equal(url, '/__zhapp/fs/v1/write');
   assert.equal(options.method, 'PUT');
@@ -502,6 +484,7 @@ test('gateway replaces exact raw bytes with an authenticated UTF-8 base64url pat
   assert.equal(header(options.headers, 'Authorization'), 'Bearer test-capability');
   assert.equal(header(options.headers, 'Content-Type'), 'application/octet-stream');
   assert.equal(header(options.headers, 'X-Zhapp-Write-Mode'), 'replace');
+  assert.equal(header(options.headers, 'X-Zhapp-Mtime'), '456', 'a snapshot must ride along as the precondition');
   const pathHeader = header(options.headers, 'X-Zhapp-Path');
   assert.match(pathHeader, /^[A-Za-z0-9_-]+$/);
   assert.equal(Buffer.from(pathHeader, 'base64url').toString('utf8'), target);
@@ -524,7 +507,7 @@ test('gateway write preflight prevents invalid writes and uncertain responses ar
   });
   assert.equal(calls, 1);
   const invalid = api.createGateway('test-capability', async () => response({ text:
-    JSON.stringify({ bytesWritten: 1, size: 999, mtimeUnixMs: 1 }) }));
+    JSON.stringify({ bytesWritten: 1, size: 999, mtime: 1 }) }));
   await assert.rejects(() => invalid.write('C:/demo/file.txt', Uint8Array.of(1)), /write response/i);
 });
 
@@ -547,7 +530,7 @@ async function mountEditable({ source = 'original\n', name = 'notes.txt', totalS
     calls.writes.push(bytes);
     if (onWrite) return onWrite(bytes, calls);
     current = bytes;
-    return response({ text: JSON.stringify({ bytesWritten: bytes.length, size: bytes.length, mtimeUnixMs: 123 }) });
+    return response({ text: JSON.stringify({ bytesWritten: bytes.length, size: bytes.length, mtime: 123 }) });
   });
   await app.open('C:/demo');
   await app.buttons().find(button => app.label(button) === name).fire('click');
@@ -619,7 +602,7 @@ test('UI guards dirty navigation, cancellation, reload and pagehide without losi
 test('UI retains the buffer after uncertain failure and requires fresh confirmation to retry', async () => {
   const app = await mountEditable({ onWrite: async (bytes, calls) => {
     if (calls.writes.length === 1) throw new Error('test-capability network disconnected');
-    return response({ text: JSON.stringify({ bytesWritten: bytes.length, size: bytes.length, mtimeUnixMs: 1 }) });
+    return response({ text: JSON.stringify({ bytesWritten: bytes.length, size: bytes.length, mtime: 1 }) });
   } });
   await app.ids.edit.fire('click');
   await app.type('retain this\n');
@@ -644,10 +627,28 @@ test('UI retains the buffer after uncertain failure and requires fresh confirmat
   assert.match(app.ids['file-meta'].textContent, /^Saved/);
 });
 
+test('a 412 conflict is reported without a blind retry and keeps the buffer', async () => {
+  const app = await mountEditable({ onWrite: async () => response({
+    status: 412, text: JSON.stringify({ error: { code: 'mtime_mismatch', message: 'The file was modified after the client snapshot.' } }),
+    headers: { 'X-Zhapp-Mtime': '999' },
+  }) });
+  await app.ids.edit.fire('click');
+  await app.type('conflicting edit\n');
+  app.answers.push(true);
+  await app.ids.save.fire('click');
+  await app.settle();
+  assert.equal(app.calls.writes.length, 1, 'a conflict must never be retried automatically');
+  assert.equal(app.ids.editor.value, 'conflicting edit\n');
+  assert.equal(app.ids['editor-panel'].hidden, false);
+  assert.match(app.ids['file-meta'].textContent, /^Save blocked/);
+  assert.match(app.ids.error.textContent, /changed on disk[\s\S]*nothing was written/i);
+  assert.doesNotMatch(app.ids.error.textContent, /may have changed/i, 'a 412 provably wrote nothing');
+});
+
 test('UI serializes saves and blocks handler-level navigation until the write resolves', async () => {
   let finish;
   const app = await mountEditable({ onWrite: bytes => new Promise(resolve => {
-    finish = () => resolve(response({ text: JSON.stringify({ bytesWritten: bytes.length, size: bytes.length, mtimeUnixMs: 1 }) }));
+    finish = () => resolve(response({ text: JSON.stringify({ bytesWritten: bytes.length, size: bytes.length, mtime: 1 }) }));
   }) });
   await app.ids.edit.fire('click');
   await app.type('pending save\n');

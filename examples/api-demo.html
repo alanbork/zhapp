@@ -15,8 +15,8 @@
     h2 { margin: 0 0 .55rem; font-size: 1rem; }
     p { margin: .45rem 0; }
     code, input, textarea, pre, button { font-family: ui-monospace, Consolas, monospace; }
-    input, textarea, button { font-size: .95rem; padding: .55rem .65rem; border: 1px solid #b6c2d1; border-radius: 5px; background: #fff; color: inherit; }
-    input, textarea { width: 100%; }
+    input, textarea, select, button { font-size: .95rem; padding: .55rem .65rem; border: 1px solid #b6c2d1; border-radius: 5px; background: #fff; color: inherit; }
+    input, textarea, select { width: 100%; }
     textarea { min-height: 5rem; resize: vertical; }
     button { cursor: pointer; }
     button:hover { background: #edf3fb; }
@@ -27,53 +27,30 @@
     .muted, .hint { color: #526277; font-size: .88rem; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr)); gap: .8rem; }
     .field { display: block; margin: .55rem 0; font-size: .86rem; font-weight: 600; }
-    .field input, .field textarea { display: block; margin-top: .25rem; font-weight: 400; }
+    .field input, .field textarea, .field select { display: block; margin-top: .25rem; font-weight: 400; }
     .actions { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .65rem; }
     .primary { background: #235fac; color: #fff; border-color: #235fac; }
     .danger { color: #a62530; }
     .notice { overflow-wrap: anywhere; }
-    .ok { border-color: #238636; }
-    .error { color: #a62530; background: #fff0f0; border-color: #d1242f; }
     [hidden] { display: none !important; }
     #output { min-height: 7rem; max-height: 25rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: .5rem 0 0; padding: .7rem; border: 1px solid #dbe1e8; border-radius: 5px; background: rgba(127, 127, 127, .1); }
-    #restart-command { min-height: 3.5rem; }
     @media (prefers-color-scheme: dark) {
       :root { background: #131b27; color: #e0e7ef; }
-      header, section, input, textarea, button { background: #1b2635; }
+      header, section, input, textarea, select, button { background: #1b2635; }
       header, section, .notice, #output { border-color: #38485d; }
-      input, textarea, button { border-color: #53657c; }
+      input, textarea, select, button { border-color: #53657c; }
       .muted, .hint { color: #a7b7cc; }
       button:hover { background: #293c55; }
-      .error { background: #40212a; color: #ffc0c6; }
     }
   </style>
 </head>
 <body>
   <header>
     <h1>zhapp server API demo</h1>
-    <p class="muted">A small same-origin example for the keep-alive and authenticated filesystem gateway APIs. Paths stay in JSON request bodies; no token or path is put in a URL.</p>
+    <p class="muted">This is an agent onboarding and endpoint smoke-test page, not a product UI. Read <code>API onboarding.md</code> and this page end-to-end before building a client. The visible labels name the operation, request fields, and important response semantics.</p>
+    <p class="muted">All filesystem gateway requests are same-origin and authenticated with the launch token. Paths stay in JSON bodies or base64url headers; no token or path is put in a URL.</p>
     <p id="token-status" class="hint" role="status">Checking launch token…</p>
   </header>
-
-  <section id="keepalive" aria-labelledby="keepalive-heading">
-    <h2 id="keepalive-heading">Keep-alive</h2>
-    <p id="ping-status" class="muted" role="status">Keep-alive is starting…</p>
-    <p class="hint">The page pings <code>/__zhapp/ping</code> every half of the advertised idle timeout. Browser timer lateness can still stop an idle server; a failure is shown instead of being hidden.</p>
-    <div class="actions"><button id="ping" type="button">Ping now</button></div>
-  </section>
-
-  <section id="failure" class="error" hidden aria-labelledby="failure-heading">
-    <h2 id="failure-heading">Server is not responding</h2>
-    <p id="failure-message">The keep-alive request failed.</p>
-    <label class="field" for="restart-command">Restart command (plain text from <code>/__zhapp/restart-command</code>)
-      <textarea id="restart-command" readonly spellcheck="false">The restart command is cached while the server is running.</textarea>
-    </label>
-    <div class="actions">
-      <button id="copy-restart" type="button">Copy restart command</button>
-      <span id="copy-status" class="hint" role="status"></span>
-    </div>
-    <p class="hint"><strong>Win+R:</strong> press <kbd>Win</kbd>+<kbd>R</kbd>, paste the command, and press Enter. Leave this page open while the new server starts; then reload it.</p>
-  </section>
 
   <div class="grid">
     <section aria-labelledby="read-heading">
@@ -82,6 +59,12 @@
         <label class="field" for="list-directory">Absolute directory path
           <input id="list-directory" required autocomplete="off" spellcheck="false" placeholder="C:\\work">
         </label>
+        <label class="field" for="list-glob">Glob (optional; <code>*</code> lists immediate children, <code>**/*.json</code> works with recursion)
+          <input id="list-glob" value="*" required autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field"><input id="list-recursive" type="checkbox"> Recursive search</label>
+        <label class="field"><input id="list-directories" type="checkbox" checked> Include directories</label>
+        <label class="field"><input id="list-reparse" type="checkbox"> Include reparse points (normally unsafe/omitted)</label>
         <button class="primary" type="submit">List directory</button>
       </form>
       <form id="read-form">
@@ -90,6 +73,57 @@
         </label>
         <button type="submit">Read file</button>
       </form>
+      <form id="stat-form">
+        <label class="field" for="stat-path">Absolute file path
+          <input id="stat-path" required autocomplete="off" spellcheck="false" placeholder="C:\\work\\notes.txt">
+        </label>
+        <button type="submit">Stat file (zero-byte read)</button>
+      </form>
+      <form id="stats-form">
+        <label class="field" for="stats-paths">Absolute paths, one per line (batch stats, up to 1024)
+          <textarea id="stats-paths" spellcheck="false" placeholder="C:\\work\\notes.txt"></textarea>
+        </label>
+        <button type="submit">Batch stats (one request)</button>
+      </form>
+      <p class="hint">Stat uses the existing <code>POST /__zhapp/fs/v1/read</code> operation with <code>{"offset":0,"length":0}</code>. It transfers no file bytes; the response metadata still reports the file's total size and modification time. Batch stats uses <code>POST /__zhapp/fs/v1/stats</code> with <code>{"paths":[...]}</code> and returns the same enriched records as list, with per-path <code>error</code> records instead of failing the batch.</p>
+    </section>
+
+    <section aria-labelledby="picker-heading">
+      <h2 id="picker-heading">Native file and folder pickers</h2>
+      <form id="open-form">
+        <label class="field" for="open-directory">Initial directory hint (optional)
+          <input id="open-directory" autocomplete="off" spellcheck="false" placeholder="C:\\work">
+        </label>
+        <label class="field" for="open-name">Filename hint (optional)
+          <input id="open-name" autocomplete="off" spellcheck="false" placeholder="notes.txt">
+        </label>
+        <label class="field" for="open-filter">Filter pairs (optional; use | for NUL separators)
+          <input id="open-filter" autocomplete="off" spellcheck="false" value="Markdown and text (*.md;*.txt)|*.md;*.txt|Markdown (*.md)|*.md|Text (*.txt)|*.txt">
+        </label>
+        <button class="primary" type="submit">Open file…</button>
+      </form>
+      <form id="folder-form">
+        <label class="field" for="folder-directory">Initial directory hint (optional)
+          <input id="folder-directory" autocomplete="off" spellcheck="false" placeholder="C:\\work">
+        </label>
+        <button type="submit">Choose folder…</button>
+      </form>
+      <form id="save-form">
+        <label class="field" for="save-directory">Initial directory hint (optional)
+          <input id="save-directory" autocomplete="off" spellcheck="false" placeholder="C:\\work">
+        </label>
+        <label class="field" for="save-name">Filename hint (optional)
+          <input id="save-name" autocomplete="off" spellcheck="false" placeholder="saved.txt">
+        </label>
+        <label class="field" for="save-filter">Filter pairs (optional; use | for NUL separators)
+          <input id="save-filter" autocomplete="off" spellcheck="false" value="Markdown (*.md)|*.md|Text (*.txt)|*.txt">
+        </label>
+        <label class="field" for="save-text">Raw bytes as UTF-8 demo text
+          <textarea id="save-text" spellcheck="false">zhapp native save demo</textarea>
+        </label>
+        <button class="primary" type="submit">Save bytes…</button>
+      </form>
+      <p class="hint">Open returns the selected file's raw bytes and read metadata headers. Save sends the textarea bytes unchanged. Directory, name, and filter values are advisory native-dialog hints; the filter list always adds an All files option.</p>
     </section>
 
     <section aria-labelledby="write-heading">
@@ -98,10 +132,17 @@
         <label class="field" for="write-path">Absolute file path
           <input id="write-path" required autocomplete="off" spellcheck="false" placeholder="C:\\work\\demo.txt">
         </label>
-        <label class="field" for="write-text">UTF-8 text
+        <label class="field" for="write-text">Raw request bytes, shown here as UTF-8 demo text
           <textarea id="write-text" spellcheck="false">zhapp API demo</textarea>
         </label>
+        <label class="field" for="write-mode">Write mode
+          <select id="write-mode">
+            <option value="replace" selected>replace (atomic whole-file replacement)</option>
+            <option value="append">append (add bytes to the existing file)</option>
+          </select>
+        </label>
         <button class="primary" type="submit">Confirm and write</button>
+        <p class="hint">The body is raw bytes, not JSON. A dispatched write is not automatically retried if its response is interrupted.</p>
       </form>
     </section>
 
@@ -120,6 +161,7 @@
         <label class="field" for="destination-path">Destination path
           <input id="destination-path" required autocomplete="off" spellcheck="false" placeholder="C:\\work\\new.txt">
         </label>
+        <label class="field"><input id="overwrite-destination" type="checkbox"> Allow overwrite (explicitly destructive for an existing destination)</label>
         <div class="actions"><button name="operation" value="move" type="submit">Confirm and move</button><button name="operation" value="copy" type="submit">Confirm and copy</button></div>
       </form>
       <form id="recycle-form">
@@ -128,7 +170,44 @@
         </label>
         <button class="danger" type="submit">Confirm and recycle</button>
       </form>
-      <p class="hint">Every mutation requires a second confirmation and is sent once. There is no permanent-delete route and no automatic mutation retry.</p>
+      <p class="hint">Every mutation requires a second confirmation and is sent once. The demo never permanently deletes and never automatically retries a mutation.</p>
+    </section>
+
+    <section aria-labelledby="storage-heading">
+      <h2 id="storage-heading">Application storage (no client path)</h2>
+      <p class="hint">This is the separate authenticated <code>/__zhapp/storage</code> endpoint. The server chooses the application's private <code>.storage</code> file; the client supplies only opaque bytes. It does not require a normal filesystem permission prompt and is limited to 1 MiB.</p>
+      <form id="storage-load-form" data-requires-token="true">
+        <button class="primary" type="submit">Load application storage</button>
+      </form>
+      <form id="storage-save-form" data-requires-token="true">
+        <label class="field" for="storage-text">Replacement storage bytes, shown as UTF-8 demo text
+          <textarea id="storage-text" spellcheck="false">{"theme":"dark","count":1}</textarea>
+        </label>
+        <button type="submit">Confirm and replace application storage</button>
+      </form>
+    </section>
+
+    <section aria-labelledby="clipboard-heading">
+      <h2 id="clipboard-heading">OS clipboard text (no focus required)</h2>
+      <p class="hint">Authenticated <code>GET</code>/<code>PUT /__zhapp/clipboard/v1/text</code>. Unlike the browser clipboard API this works without a focus or gesture; the bearer token is the authorization. Empty clipboard reads report 404 <code>clipboard_empty</code>; a clipboard held by another app reports 409 <code>clipboard_busy</code>. Limit 64 MiB UTF-8.</p>
+      <form id="clipboard-load-form" data-requires-token="true">
+        <button class="primary" type="submit">Read OS clipboard text</button>
+      </form>
+      <form id="clipboard-save-form" data-requires-token="true">
+        <label class="field" for="clipboard-text">Replacement clipboard text (UTF-8)
+          <textarea id="clipboard-text" spellcheck="false">zhapp clipboard demo</textarea>
+        </label>
+        <button type="submit">Replace OS clipboard text</button>
+      </form>
+    </section>
+
+    <section aria-labelledby="lifecycle-heading">
+      <h2 id="lifecycle-heading">Lifecycle endpoint diagnostics</h2>
+      <p class="hint">The built-in runtime uses <code>/__zhapp/ping</code> for keep-alive and authenticated <code>/__zhapp/restart-command</code> for recovery. These buttons demonstrate the endpoints without replacing the runtime or executing a restart.</p>
+      <div class="actions">
+        <form id="ping-form" data-requires-token="false"><button type="submit">Ping now (no bearer token)</button></form>
+        <form id="restart-command-form" data-requires-token="true"><button type="submit">Fetch restart command</button></form>
+      </div>
     </section>
   </div>
 
@@ -142,25 +221,11 @@
   (() => {
     'use strict';
     const LAUNCH = 'zhapp.exe examples\\api-demo.html';
-    const PING_PATH = '/__zhapp/ping';
-    const RESTART_PATH = '/__zhapp/restart-command';
     const API_PREFIX = '/__zhapp/fs/v1/';
-    const DEFAULT_IDLE_TIMEOUT_SECONDS = 60 * 60;
-
-    function positiveSeconds(value) {
-      const seconds = typeof value === 'number' ? value : Number(value);
-      return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
-    }
 
     function tokenFromHash(hash) {
       const value = String(hash || '');
       return value.startsWith('#') ? (new URLSearchParams(value.slice(1)).get('zhapp_token') || '') : '';
-    }
-
-    function idleTimeoutSeconds(hash) {
-      const value = String(hash || '');
-      const params = new URLSearchParams(value.startsWith('#') ? value.slice(1) : '');
-      return positiveSeconds(params.get('zhapp_idle_timeout') || params.get('zhapp_idle_seconds')) || DEFAULT_IDLE_TIMEOUT_SECONDS;
     }
 
     function validatePart(part) {
@@ -201,7 +266,7 @@
 
     function parseListing(text) {
       if (typeof text !== 'string') throw new Error('Invalid directory response: expected NDJSON.');
-      const records = []; let ended = false;
+      const records = []; const warnings = []; let ended = false;
       for (const line of text.split(/\r?\n/)) {
         if (!line.trim()) continue;
         if (ended) throw new Error('Invalid directory response: data after the end record.');
@@ -212,6 +277,17 @@
           if (!Number.isSafeInteger(record.count) || record.count !== records.length) throw new Error('Incomplete directory response: end count does not match.');
           ended = true; continue;
         }
+        if (record.type === 'error') {
+          const code = typeof record.code === 'string' && record.code ? record.code : 'unknown';
+          const message = typeof record.message === 'string' && record.message ? record.message : 'The listing did not complete.';
+          throw new Error('Directory listing aborted (' + code + '): ' + message);
+        }
+        if (record.type === 'warning') {
+          if (typeof record.code !== 'string' || !record.code || typeof record.path !== 'string' || !record.path) throw new Error('Invalid directory response: malformed warning record.');
+          normalizeAbsolute(record.path);
+          warnings.push({ code: record.code, path: record.path, message: typeof record.message === 'string' ? record.message : '' });
+          continue;
+        }
         if (record.type !== undefined || !['file', 'directory'].includes(record.kind) ||
             typeof record.name !== 'string' || !record.name || /[\\/]/.test(record.name) ||
             record.name === '.' || record.name === '..' || !Number.isSafeInteger(record.size) || record.size < 0 ||
@@ -219,7 +295,48 @@
         validatePart(record.name); normalizeAbsolute(record.path); records.push(record);
       }
       if (!ended) throw new Error('Incomplete directory response: missing final end record.');
+      records.warnings = warnings;
       return records;
+    }
+
+    function parseMutation(text, operation) {
+      if (typeof text !== 'string') throw new Error('Invalid ' + operation + ' response: expected NDJSON.');
+      const warnings = [];
+      let ended = null;
+      for (const line of text.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        if (ended) throw new Error('Invalid ' + operation + ' response: data after the end record.');
+        let record;
+        try { record = JSON.parse(line); } catch (_) { throw new Error('Invalid ' + operation + ' response: malformed NDJSON.'); }
+        if (!record || typeof record !== 'object' || Array.isArray(record)) throw new Error('Invalid ' + operation + ' response: expected a record.');
+        if (record.type === 'end') {
+          if (record.operation !== operation || !Number.isSafeInteger(record.entries) || record.entries < 0 ||
+              !Number.isSafeInteger(record.skipped) || record.skipped < 0 ||
+              !Number.isSafeInteger(record.bytes) || record.bytes < 0) throw new Error('Invalid ' + operation + ' response: malformed end record.');
+          ended = record;
+          continue;
+        }
+        if (record.type === 'error') {
+          const code = typeof record.code === 'string' && record.code ? record.code : 'unknown';
+          const message = typeof record.message === 'string' && record.message ? record.message : 'The ' + operation + ' did not complete.';
+          throw new Error(operation[0].toUpperCase() + operation.slice(1) + ' aborted (' + code + '): ' + message);
+        }
+        if (record.type === 'warning') {
+          if (typeof record.code !== 'string' || !record.code || typeof record.path !== 'string' || !record.path) throw new Error('Invalid ' + operation + ' response: malformed warning record.');
+          normalizeAbsolute(record.path);
+          warnings.push({ code: record.code, path: record.path, message: typeof record.message === 'string' ? record.message : '' });
+          continue;
+        }
+        if (record.type === 'progress') {
+          if (!Number.isSafeInteger(record.entries) || record.entries < 0 || !Number.isSafeInteger(record.bytes) || record.bytes < 0) throw new Error('Invalid ' + operation + ' response: malformed progress record.');
+          continue;
+        }
+        throw new Error('Invalid ' + operation + ' response: malformed record.');
+      }
+      if (!ended) throw new Error('Incomplete ' + operation + ' response: missing final end record.');
+      if (ended.skipped !== warnings.length) throw new Error('Incomplete ' + operation + ' response: end skipped count does not match.');
+      ended.warnings = warnings;
+      return ended;
     }
 
     function base64UrlUtf8(value) {
@@ -228,165 +345,263 @@
       return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     }
 
+    function decodeBase64UrlUtf8(value) {
+      if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+$/.test(value)) throw new Error('Invalid base64url metadata header.');
+      const padded = value.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((value.length + 3) % 4);
+      let binary;
+      try { binary = atob(padded); } catch (_) { throw new Error('Invalid base64url metadata header.'); }
+      const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+      return new TextDecoder().decode(bytes);
+    }
+
+    function optionalDirectory(value) {
+      const trimmed = String(value || '').trim();
+      return trimmed ? normalizeAbsolute(trimmed) : '';
+    }
+
+    function optionalName(value) {
+      const trimmed = String(value || '').trim();
+      if (trimmed && /[\\/\x00-\x1f\x7f]/.test(trimmed)) throw new Error('The filename hint contains invalid characters.');
+      return trimmed;
+    }
+
+    function optionalFilter(value) {
+      const filter = String(value || '');
+      if (!filter) return '';
+      const parts = filter.split('\0');
+      if (parts.length < 2 || parts.length % 2 || parts.some(part => !part || /[\x01-\x1f\x7f]/.test(part))) {
+        throw new Error('A dialog filter must contain non-empty label/pattern pairs.');
+      }
+      return filter;
+    }
+
+    function filterFromInput(value) {
+      const text = String(value || '').trim();
+      return optionalFilter(text ? text.split('|').join('\0') : '');
+    }
+
     function createGateway(token, fetchImpl = globalThis.fetch) {
       const safeMessage = error => {
         let message = error && error.message ? String(error.message) : 'Gateway request failed.';
         return token ? message.split(token).join('[redacted]') : message;
       };
-      async function request(operation, options = {}) {
-        if (!token) throw new Error('Missing gateway token. Launch with ' + LAUNCH);
+      async function requestUrl(url, options = {}, authenticate = true) {
+        if (authenticate && !token) throw new Error('Missing gateway token. Launch with ' + LAUNCH);
         try {
-          const response = await fetchImpl(API_PREFIX + operation, {
+          const response = await fetchImpl(url, {
             mode: 'same-origin', credentials: 'omit', redirect: 'error', cache: 'no-store',
             referrerPolicy: 'no-referrer', ...options,
-            headers: { ...(options.headers || {}), Authorization: 'Bearer ' + token },
+            headers: { ...(options.headers || {}), ...(authenticate ? { Authorization: 'Bearer ' + token } : {}) },
           });
           if (!response.ok) {
             let detail = '';
             try { const data = await response.json(); if (data && data.error) detail = [data.error.code, data.error.message].filter(item => typeof item === 'string').join(': '); } catch (_) {}
-            throw new Error('Gateway HTTP ' + response.status + (detail ? ' — ' + detail : '.'));
+            const failure = new Error('Gateway HTTP ' + response.status + (detail ? ' — ' + detail : '.'));
+            failure.status = response.status;
+            throw failure;
           }
           return response;
         } catch (error) {
           if (error && error.name === 'AbortError') throw error;
-          throw new Error(safeMessage(error));
+          const failure = new Error(safeMessage(error));
+          // Preserve the status so callers branch on 412 instead of message text.
+          if (error && Number.isInteger(error.status)) failure.status = error.status;
+          throw failure;
         }
       }
+      async function request(operation, options = {}) { return requestUrl(API_PREFIX + operation, options, true); }
       async function jsonOperation(operation, body, signal) {
         const response = await request(operation, { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         try { return await response.json(); } catch (_) { return {}; }
       }
+      async function byteResponse(response, requirePath, expectedBytes) {
+        const rawSize = response.headers.get('X-Zhapp-Size');
+        const rawMtime = response.headers.get('X-Zhapp-Mtime');
+        const rawPath = response.headers.get('X-Zhapp-Path');
+        const size = rawSize !== null && /^\d+$/.test(rawSize) ? Number(rawSize) : NaN;
+        const mtime = rawMtime !== null && /^\d+$/.test(rawMtime) ? Number(rawMtime) : NaN;
+        if (!Number.isSafeInteger(size) || size < 0) throw new Error('Invalid or missing X-Zhapp-Size header.');
+        if (requirePath && (rawPath === null || !rawPath)) throw new Error('Invalid or missing X-Zhapp-Path header.');
+        if (requirePath && (!Number.isSafeInteger(mtime) || mtime < 0)) throw new Error('Invalid or missing X-Zhapp-Mtime header.');
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        const expected = expectedBytes === undefined ? size : expectedBytes;
+        if (bytes.length !== expected) throw new Error('Invalid gateway read: received ' + bytes.length + ' bytes; expected ' + expected + '.');
+        return { bytes, size, path: rawPath ? normalizeAbsolute(decodeBase64UrlUtf8(rawPath)) : '', mtime: Number.isSafeInteger(mtime) ? mtime : null };
+      }
       return {
-        async list(directory, { signal } = {}) {
+        async list(directory, { signal, listOptions = {} } = {}) {
           const response = await request('list', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ directory: normalizeAbsolute(directory), glob: '*', recursive: false, includeDirectories: true, includeReparsePoints: false }) });
+            body: JSON.stringify({ directory: normalizeAbsolute(directory), glob: listOptions.glob || '*', recursive: !!listOptions.recursive,
+              includeDirectories: listOptions.includeDirectories !== false, includeReparsePoints: !!listOptions.includeReparsePoints }) });
           return parseListing(await response.text());
         },
         async read(path, { signal } = {}) {
           const normalized = normalizeAbsolute(path);
           const response = await request('read', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: normalized, offset: 0 }) });
-          const rawSize = response.headers.get('X-Zhapp-Size');
-          const size = rawSize !== null && /^\d+$/.test(rawSize) ? Number(rawSize) : NaN;
-          if (!Number.isSafeInteger(size) || size < 0) throw new Error('Invalid or missing X-Zhapp-Size header.');
-          const bytes = new Uint8Array(await response.arrayBuffer());
-          if (bytes.length !== size) throw new Error('Invalid gateway read: received ' + bytes.length + ' bytes for a ' + size + '-byte file.');
-          return { bytes, size };
+          return byteResponse(response, false);
         },
-        async write(path, bytes, { signal } = {}) {
+        async stat(path, { signal } = {}) {
+          const normalized = normalizeAbsolute(path);
+          const response = await request('read', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: normalized, offset: 0, length: 0 }) });
+          const result = await byteResponse(response, true, 0);
+          return { path: result.path, size: result.size, mtime: result.mtime };
+        },
+        async stats(paths, { signal } = {}) {
+          if (!Array.isArray(paths) || !paths.length) throw new Error('Stats requires a non-empty path array.');
+          const normalized = paths.map(normalizeAbsolute);
+          const response = await request('stats', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paths: normalized }) });
+          const text = await response.text();
+          const records = []; let ended = false;
+          for (const line of text.split(/\r?\n/)) {
+            if (!line.trim()) continue;
+            if (ended) throw new Error('Invalid stats response: data after the end record.');
+            let record;
+            try { record = JSON.parse(line); } catch (_) { throw new Error('Invalid stats response: malformed NDJSON.'); }
+            if (record && record.type === 'end') {
+              if (!Number.isSafeInteger(record.count) || record.count !== records.length) throw new Error('Incomplete stats response: end count does not match.');
+              ended = true; continue;
+            }
+            if (!record || typeof record !== 'object' || Array.isArray(record) || typeof record.path !== 'string') throw new Error('Invalid stats response: malformed record.');
+            normalizeAbsolute(record.path); records.push(record);
+          }
+          if (!ended) throw new Error('Incomplete stats response: missing final end record.');
+          return records;
+        },
+        async write(path, bytes, { signal, mode = 'replace', mtime = null } = {}) {
           const normalized = normalizeAbsolute(path);
           if (!(bytes instanceof Uint8Array)) throw new Error('Write requires Uint8Array bytes.');
-          const response = await request('write', { method: 'PUT', signal, body: bytes, headers: {
-            'Content-Type': 'application/octet-stream', 'X-Zhapp-Path': base64UrlUtf8(normalized), 'X-Zhapp-Write-Mode': 'replace',
-          } });
-          const result = await response.json();
-          if (!result || result.bytesWritten !== bytes.length || result.size !== bytes.length || !Number.isSafeInteger(result.mtimeUnixMs)) throw new Error('Invalid gateway write response.');
+          if (mode !== 'replace' && mode !== 'append') throw new Error('Write mode must be replace or append.');
+          const headers = {
+            'Content-Type': 'application/octet-stream', 'X-Zhapp-Path': base64UrlUtf8(normalized), 'X-Zhapp-Write-Mode': mode,
+          };
+          if (mode === 'replace' && mtime !== null) headers['X-Zhapp-Mtime'] = String(mtime);
+          let result;
+          try {
+            const response = await request('write', { method: 'PUT', signal, body: bytes, headers });
+            result = await response.json();
+          } catch (error) {
+            /* A 412 means the file changed since the caller's snapshot.  Re-read
+               for a fresh mtime and surface the conflict instead of clobbering. */
+            if (mode !== 'replace' || !error || error.status !== 412) throw error;
+            const fresh = await request('read', { method: 'POST', signal,
+              headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: normalized, offset: 0, length: 0 }) });
+            const snapshot = await byteResponse(fresh, true, 0);
+            const conflict = new Error('mtime conflict: the file changed since the last read; re-read and save again' +
+                            (snapshot.mtime !== null ? ' (fresh X-Zhapp-Mtime: ' + snapshot.mtime + ')' : ''));
+            conflict.status = 412;
+            conflict.conflict = true;
+            throw conflict;
+          }
+          if (!result || result.bytesWritten !== bytes.length || result.size !== bytes.length || !Number.isSafeInteger(result.mtime)) throw new Error('Invalid gateway write response.');
           return result;
         },
-        mkdir(path, { signal } = {}) { return jsonOperation('mkdir', { path: normalizeAbsolute(path) }, signal); },
-        move(source, destination, { signal } = {}) { return jsonOperation('move', { source: normalizeAbsolute(source), destination: normalizeAbsolute(destination), overwrite: false }, signal); },
-        copy(source, destination, { signal } = {}) { return jsonOperation('copy', { source: normalizeAbsolute(source), destination: normalizeAbsolute(destination), overwrite: false }, signal); },
-        recycle(path, { signal } = {}) { return jsonOperation('recycle', { source: normalizeAbsolute(path) }, signal); },
-      };
-    }
-
-    function completeRestartCommand(template, token) {
-      const command = String(template || '').trim();
-      if (!command || !token || command.indexOf(token) !== -1 || !/--resume-token$/.test(command)) {
-        throw new Error('The server returned an invalid restart command.');
-      }
-      return command + ' ' + token;
-    }
-
-    function hasRestartCommand(value) {
-      return typeof value === 'string' && /--resume-token\s+[^\s]+$/.test(value.trim());
-    }
-
-    function createRuntimeAdapter(runtime, token, handlers = {}) {
-      if (!runtime || typeof runtime.on !== 'function' || typeof runtime.ping !== 'function' ||
-          typeof runtime.getRestartCommand !== 'function') return null;
-      const onSuccess = typeof handlers.onSuccess === 'function' ? handlers.onSuccess : () => {};
-      const onFailure = typeof handlers.onFailure === 'function' ? handlers.onFailure : () => {};
-      const onRestart = typeof handlers.onRestart === 'function' ? handlers.onRestart : () => {};
-      const subscriptions = [];
-      const subscribe = (name, callback) => {
-        const unsubscribe = runtime.on(name, callback);
-        if (typeof unsubscribe === 'function') subscriptions.push(unsubscribe);
-      };
-      subscribe('zhapp:ping-success', detail => onSuccess(detail || {}));
-      subscribe('zhapp:ping-failure', detail => onFailure(detail && detail.error || new Error('Keep-alive request failed.')));
-      subscribe('zhapp:restart-command', detail => {
-        try { onRestart(completeRestartCommand(detail && detail.command, token)); }
-        catch (_) { /* The UI obtains the same command through getRestartCommand below. */ }
-      });
-      return {
-        ping: () => runtime.ping(),
-        start: () => typeof runtime.start === 'function' ? runtime.start() : undefined,
-        stop: () => typeof runtime.stop === 'function' ? runtime.stop() : undefined,
-        state: () => typeof runtime.getState === 'function' ? runtime.getState() : null,
-        async getRestartCommand() {
-          return completeRestartCommand(await runtime.getRestartCommand(), token);
+        async open(directory, name, { signal, filter = '' } = {}) {
+          const body = {};
+          const initialDirectory = optionalDirectory(directory);
+          const suggestedName = optionalName(name);
+          const dialogFilter = optionalFilter(filter);
+          if (initialDirectory) body.directory = initialDirectory;
+          if (suggestedName) body.name = suggestedName;
+          if (dialogFilter) body.filter = dialogFilter;
+          const response = await request('open', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+          return byteResponse(response, true);
         },
-        dispose() { while (subscriptions.length) subscriptions.pop()(); },
+        async save(directory, name, bytes, { signal, filter = '' } = {}) {
+          if (!(bytes instanceof Uint8Array)) throw new Error('Save requires Uint8Array bytes.');
+          const headers = { 'Content-Type': 'application/octet-stream' };
+          const initialDirectory = optionalDirectory(directory);
+          const suggestedName = optionalName(name);
+          const dialogFilter = optionalFilter(filter);
+          if (initialDirectory) headers['X-Zhapp-Dialog-Directory'] = base64UrlUtf8(initialDirectory);
+          if (suggestedName) headers['X-Zhapp-Dialog-Name'] = base64UrlUtf8(suggestedName);
+          if (dialogFilter) headers['X-Zhapp-Dialog-Filter'] = base64UrlUtf8(dialogFilter);
+          const response = await request('save', { method: 'PUT', signal, body: bytes, headers });
+          const result = await response.json();
+          if (!result || result.operation !== 'save' || typeof result.path !== 'string' || !normalizeAbsolute(result.path) ||
+              result.bytesWritten !== bytes.length || result.size !== bytes.length || !Number.isSafeInteger(result.mtime)) {
+            throw new Error('Invalid native save response.');
+          }
+          return result;
+        },
+        async folder(directory, { signal } = {}) {
+          const body = {};
+          const initialDirectory = optionalDirectory(directory);
+          if (initialDirectory) body.directory = initialDirectory;
+          const result = await jsonOperation('folder', body, signal);
+          if (!result || result.operation !== 'folder' || typeof result.path !== 'string') throw new Error('Invalid native folder response.');
+          normalizeAbsolute(result.path);
+          return result;
+        },
+        async storageLoad({ signal } = {}) {
+          const response = await requestUrl('/__zhapp/storage', { method: 'GET', signal });
+          return byteResponse(response, false);
+        },
+        async storageSave(bytes, { signal } = {}) {
+          if (!(bytes instanceof Uint8Array)) throw new Error('Storage save requires Uint8Array bytes.');
+          const response = await requestUrl('/__zhapp/storage', { method: 'PUT', signal, body: bytes,
+            headers: { 'Content-Type': 'application/octet-stream' } });
+          const result = await response.json();
+          if (!result || result.bytesWritten !== bytes.length || result.size !== bytes.length || !Number.isSafeInteger(result.mtime)) throw new Error('Invalid application storage response.');
+          return result;
+        },
+        async ping({ signal } = {}) {
+          const response = await requestUrl('/__zhapp/ping', { method: 'GET', signal }, false);
+          return { status: response.status, bytes: new Uint8Array(await response.arrayBuffer()) };
+        },
+        async clipboardLoad({ signal } = {}) {
+          const response = await requestUrl('/__zhapp/clipboard/v1/text', { method: 'GET', signal });
+          return { status: response.status, text: await response.text() };
+        },
+        async clipboardSave(text, { signal } = {}) {
+          if (typeof text !== 'string') throw new Error('Clipboard save requires a string.');
+          const bytes = new TextEncoder().encode(text);
+          const response = await requestUrl('/__zhapp/clipboard/v1/text', { method: 'PUT', signal, body: bytes,
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+          const result = await response.json();
+          if (!result || result.bytesWritten !== bytes.length) throw new Error('Invalid clipboard save response.');
+          return result;
+        },
+        async restartCommand({ signal } = {}) {
+          const response = await requestUrl('/__zhapp/restart-command', { method: 'GET', signal });
+          return { status: response.status, command: await response.text() };
+        },
+        mkdir(path, { signal } = {}) { return jsonOperation('mkdir', { path: normalizeAbsolute(path) }, signal); },
+        move(source, destination, { signal, overwrite = false } = {}) { return jsonOperation('move', { source: normalizeAbsolute(source), destination: normalizeAbsolute(destination), overwrite: !!overwrite }, signal); },
+        async copy(source, destination, { signal, overwrite = false } = {}) {
+          const response = await request('copy', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ source: normalizeAbsolute(source), destination: normalizeAbsolute(destination), overwrite: !!overwrite }) });
+          return parseMutation(await response.text(), 'copy');
+        },
+        async recycle(path, { signal } = {}) {
+          /* Batch-only API: a single item is a batch of one, and a per-item
+             failure arrives as HTTP 200 with an error on the result. */
+          const result = await jsonOperation('recycle', { paths: [normalizeAbsolute(path)] }, signal);
+          const item = result && Array.isArray(result.results) ? result.results[0] : null;
+          if (!item) throw new Error('Invalid recycle response.');
+          if (item.error) throw new Error('Recycle failed: ' + [item.error.code, item.error.message].filter(part => typeof part === 'string').join(': '));
+          return result;
+        },
       };
     }
 
-    globalThis.ZhappApiDemo = { tokenFromHash, idleTimeoutSeconds, normalizeAbsolute, parseListing, createGateway, createRuntimeAdapter, completeRestartCommand, hasRestartCommand, PING_PATH, RESTART_PATH, DEFAULT_IDLE_TIMEOUT_SECONDS };
+    globalThis.ZhappApiDemo = { tokenFromHash, normalizeAbsolute, parseListing, parseMutation, createGateway };
     if (typeof document === 'undefined') return;
 
     const byId = id => document.getElementById(id);
     const token = tokenFromHash(location.hash);
     const fetchImpl = globalThis.fetch;
     const gateway = createGateway(token, fetchImpl);
-    const runtime = globalThis.zhappRuntime;
     const output = byId('output');
     const tokenStatus = byId('token-status');
-    const pingStatus = byId('ping-status');
-    const failure = byId('failure');
-    const restartCommand = byId('restart-command');
-    let restartLookupStarted = false;
     let busy = false;
 
     function showOutput(value) { output.textContent = typeof value === 'string' ? value : JSON.stringify(value, null, 2); }
     function showError(error) { showOutput(String(error && error.message || 'Request failed.').split(token || '\u0000').join('[redacted]')); }
-    function setControls() { for (const form of document.querySelectorAll('form')) for (const control of form.querySelectorAll('input, textarea, button')) control.disabled = busy || (!token && form.id !== ''); }
-
-    let lifecycle;
-
-    async function fetchRestartCommand() {
-      if (restartLookupStarted) return;
-      restartLookupStarted = true;
-      if (!token || !lifecycle) return;
-      try {
-        restartCommand.value = await lifecycle.getRestartCommand();
-      } catch (_) {
-        if (!hasRestartCommand(restartCommand.value)) {
-          restartCommand.value = 'No restart command was cached. Reload this page while the server is running to cache one.';
-        }
+    function setControls() {
+      for (const form of document.querySelectorAll('form')) {
+        const requiresToken = form.dataset.requiresToken !== 'false';
+        for (const control of form.querySelectorAll('input, textarea, select, button')) control.disabled = busy || (requiresToken && !token);
       }
-    }
-
-    function serverFailure(error) {
-      const reason = String(error && error.message || 'request failed').split(token || '\u0000').join('[redacted]');
-      pingStatus.textContent = 'Keep-alive failed: ' + reason;
-      pingStatus.className = 'error';
-      byId('failure-message').textContent = 'The keep-alive request failed: ' + reason;
-      failure.hidden = false;
-      fetchRestartCommand();
-    }
-
-    function showKeepAliveSuccess(detail) {
-      pingStatus.textContent = 'Keep-alive OK (' + (detail && detail.status || 200) + ')';
-      pingStatus.className = 'ok';
-    }
-
-    async function pingOnce() {
-      if (!lifecycle) { serverFailure(new Error('The built-in runtime is unavailable.')); return false; }
-      try {
-        const result = await lifecycle.ping();
-        if (result && result.ok === false) throw result.error || new Error('Keep-alive request failed.');
-        showKeepAliveSuccess(result);
-        return true;
-      } catch (error) { serverFailure(error); return false; }
     }
 
     async function runMutation(label, action) {
@@ -403,36 +618,39 @@
       finally { busy = false; setControls(); }
     }
 
-    byId('ping').addEventListener('click', pingOnce);
-    byId('copy-restart').addEventListener('click', async () => {
-      if (!hasRestartCommand(restartCommand.value)) {
-        byId('copy-status').textContent = 'No cached restart command is available.';
-        return;
-      }
-      try { await navigator.clipboard.writeText(restartCommand.value); }
-      catch (_) { restartCommand.focus(); restartCommand.select(); document.execCommand('copy'); }
-      byId('copy-status').textContent = 'Copied.';
-    });
-    byId('list-form').addEventListener('submit', event => { event.preventDefault(); runRequest(() => gateway.list(byId('list-directory').value)); });
+    function describeBytes(result) {
+      return {
+        path: result.path,
+        size: result.size,
+        mtime: result.mtime,
+        utf8: new TextDecoder().decode(result.bytes),
+        firstBytes: Array.from(result.bytes.slice(0, 32)),
+      };
+    }
+
+    byId('list-form').addEventListener('submit', event => { event.preventDefault(); runRequest(async () => { const records = await gateway.list(byId('list-directory').value, { listOptions: {
+      glob: byId('list-glob').value.trim() || '*', recursive: byId('list-recursive').checked,
+      includeDirectories: byId('list-directories').checked, includeReparsePoints: byId('list-reparse').checked,
+    } }); return { records, warnings: records.warnings || [] }; }); });
     byId('read-form').addEventListener('submit', event => { event.preventDefault(); runRequest(async () => { const result = await gateway.read(byId('read-path').value); return { size: result.size, utf8: new TextDecoder().decode(result.bytes) }; }); });
-    byId('write-form').addEventListener('submit', event => { event.preventDefault(); const path = byId('write-path').value; const bytes = new TextEncoder().encode(byId('write-text').value); runMutation('overwrite ' + path, () => gateway.write(path, bytes)); });
+    byId('stat-form').addEventListener('submit', event => { event.preventDefault(); runRequest(() => gateway.stat(byId('stat-path').value)); });
+    byId('stats-form').addEventListener('submit', event => { event.preventDefault(); const paths = byId('stats-paths').value.split(/\r?\n/).map(line => line.trim()).filter(line => line); runRequest(() => gateway.stats(paths)); });
+    byId('open-form').addEventListener('submit', event => { event.preventDefault(); runRequest(async () => describeBytes(await gateway.open(byId('open-directory').value, byId('open-name').value, { filter: filterFromInput(byId('open-filter').value) }))); });
+    byId('folder-form').addEventListener('submit', event => { event.preventDefault(); runRequest(() => gateway.folder(byId('folder-directory').value)); });
+    byId('save-form').addEventListener('submit', event => { event.preventDefault(); const bytes = new TextEncoder().encode(byId('save-text').value); runRequest(() => gateway.save(byId('save-directory').value, byId('save-name').value, bytes, { filter: filterFromInput(byId('save-filter').value) })); });
+    byId('write-form').addEventListener('submit', event => { event.preventDefault(); const path = byId('write-path').value; const bytes = new TextEncoder().encode(byId('write-text').value); const mode = byId('write-mode').value; runMutation(mode + ' ' + path, () => gateway.write(path, bytes, { mode })); });
     byId('mkdir-form').addEventListener('submit', event => { event.preventDefault(); const path = byId('mkdir-path').value; runMutation('create directory ' + path, () => gateway.mkdir(path)); });
-    byId('move-copy-form').addEventListener('submit', event => { event.preventDefault(); const operation = event.submitter && event.submitter.value || 'move'; const source = byId('source-path').value; const destination = byId('destination-path').value; runMutation(operation + ' ' + source + ' to ' + destination, () => gateway[operation](source, destination)); });
+    byId('move-copy-form').addEventListener('submit', event => { event.preventDefault(); const operation = event.submitter && event.submitter.value || 'move'; const source = byId('source-path').value; const destination = byId('destination-path').value; const overwrite = byId('overwrite-destination').checked; runMutation(operation + ' ' + source + ' to ' + destination + (overwrite ? ' with overwrite' : ''), () => gateway[operation](source, destination, { overwrite })); });
     byId('recycle-form').addEventListener('submit', event => { event.preventDefault(); const path = byId('recycle-path').value; runMutation('send ' + path + ' to the Windows Recycle Bin', () => gateway.recycle(path)); });
 
-    lifecycle = createRuntimeAdapter(runtime, token, {
-      onSuccess: showKeepAliveSuccess,
-      onFailure: serverFailure,
-      onRestart: command => { restartCommand.value = command; },
-    });
-    tokenStatus.textContent = token ? 'Gateway token extracted from the URL hash; it is not stored or sent in a URL.' : 'Missing gateway token. Launch with ' + LAUNCH + '.';
-    for (const form of document.querySelectorAll('form')) form.addEventListener('submit', () => { if (!token) showOutput('Missing gateway token. Launch with ' + LAUNCH + '.'); });
-    const runtimeState = lifecycle && lifecycle.state();
-    const idleSeconds = positiveSeconds(runtimeState && runtimeState.idleTimeoutSeconds) || idleTimeoutSeconds(location.hash);
-    fetchRestartCommand();
-    const cadence = positiveSeconds(runtimeState && runtimeState.pingIntervalSeconds) || idleSeconds / 2;
-    pingStatus.textContent = lifecycle ? 'Keep-alive armed: ping every ' + cadence + 's (half of the ' + idleSeconds + 's idle timeout).' : 'Built-in keep-alive runtime is unavailable.';
-    if (lifecycle) lifecycle.start();
+    byId('storage-load-form').addEventListener('submit', event => { event.preventDefault(); runRequest(async () => { const result = await gateway.storageLoad(); return { size: result.size, mtime: result.mtime, utf8: new TextDecoder().decode(result.bytes), firstBytes: Array.from(result.bytes.slice(0, 32)) }; }); });
+    byId('storage-save-form').addEventListener('submit', event => { event.preventDefault(); const bytes = new TextEncoder().encode(byId('storage-text').value); runMutation('replace application storage', () => gateway.storageSave(bytes)); });
+    byId('clipboard-load-form').addEventListener('submit', event => { event.preventDefault(); runRequest(() => gateway.clipboardLoad()); });
+    byId('clipboard-save-form').addEventListener('submit', event => { event.preventDefault(); runRequest(() => gateway.clipboardSave(byId('clipboard-text').value)); });
+    byId('ping-form').addEventListener('submit', event => { event.preventDefault(); runRequest(async () => { const result = await gateway.ping(); return { endpoint: '/__zhapp/ping', status: result.status, bodyBytes: result.bytes.length }; }); });
+    byId('restart-command-form').addEventListener('submit', event => { event.preventDefault(); runRequest(() => gateway.restartCommand()); });
+    tokenStatus.textContent = token ? 'Gateway token extracted from the URL hash; it is not stored or sent in a URL.' : 'Missing gateway token. Launch with ' + LAUNCH + '. Ping is still available without a token.';
+    for (const form of document.querySelectorAll('form')) form.addEventListener('submit', () => { if (!token && form.dataset.requiresToken !== 'false') showOutput('Missing gateway token. Launch with ' + LAUNCH + '.'); });
     setControls();
   })();
   </script>

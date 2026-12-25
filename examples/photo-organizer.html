@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <base href="/">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Photo organizer · zhapp</title>
   <style>
     :root { color-scheme: light dark; font-family: system-ui, sans-serif; background: #f4f6f8; color: #202b3c; }
@@ -131,66 +131,11 @@
       </section>
     </section>
   </main>
+  <script src="/__zhapp/runtime.js"></script>
   <script>
   (() => {
     'use strict';
     const LAUNCH = 'zhapp.exe examples\\photo-organizer.html';
-    const KEEP_ALIVE_PATH = '/__zhapp/ping';
-    const DEFAULT_IDLE_TIMEOUT_SECONDS = 60 * 60;
-
-    function positiveSeconds(value) {
-      const seconds = typeof value === 'number' ? value : Number(value);
-      return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
-    }
-
-    function readyIdleTimeoutSeconds() {
-      let value = 0;
-      if (typeof location !== 'undefined' && location.hash) {
-        const metadata = new URLSearchParams(location.hash.slice(1));
-        value = positiveSeconds(metadata.get('zhapp_idle_timeout') || metadata.get('zhapp_idle_seconds'));
-      }
-      if (!value && typeof location !== 'undefined' && location.search) {
-        const metadata = new URLSearchParams(location.search.slice(1));
-        value = positiveSeconds(metadata.get('zhapp_idle_timeout') || metadata.get('zhapp_idle_seconds'));
-      }
-      if (!value && typeof document !== 'undefined' && typeof document.querySelector === 'function') {
-        const meta = document.querySelector('meta[name="zhapp-idle-timeout"], meta[name="zhapp-idle-seconds"]');
-        value = positiveSeconds(meta && meta.getAttribute('content'));
-      }
-      if (!value && typeof document !== 'undefined' && document.documentElement) {
-        value = positiveSeconds(document.documentElement.getAttribute('data-zhapp-idle-timeout'));
-      }
-      const ready = globalThis.__ZHAPP_READY__ || globalThis.zhappReady || globalThis.ZhappReady;
-      if (!value && ready && typeof ready === 'object') {
-        value = positiveSeconds(ready.idleTimeoutSeconds || ready.idleSeconds || ready.idleTimeout);
-        if (!value) value = positiveSeconds(ready.idleTimeoutMs) / 1000;
-      }
-      return value || DEFAULT_IDLE_TIMEOUT_SECONDS;
-    }
-
-    function startKeepAlive(timeoutSeconds, fetchImpl = globalThis.fetch, timers = globalThis) {
-      const intervalMs = positiveSeconds(timeoutSeconds) * 500;
-      if (!intervalMs || typeof fetchImpl !== 'function' || !timers ||
-          typeof timers.setInterval !== 'function') return () => {};
-      let stopped = false;
-      const ping = () => {
-        if (stopped) return;
-        try {
-          const pending = fetchImpl(KEEP_ALIVE_PATH, {
-            method: 'GET', mode: 'same-origin', credentials: 'omit', redirect: 'error',
-            cache: 'no-store', referrerPolicy: 'no-referrer'
-          });
-          if (pending && typeof pending.catch === 'function') pending.catch(() => {});
-        } catch (_) { /* A closing browser or server must not affect the demo. */ }
-      };
-      const timer = timers.setInterval(ping, intervalMs);
-      return () => {
-        if (stopped) return;
-        stopped = true;
-        if (typeof timers.clearInterval === 'function') timers.clearInterval(timer);
-      };
-    }
-
     function validatePart(part) {
       if (!part || part === '.' || part === '..' || /[<>:"|?*\x00-\x1f\x7f]/.test(part)) {
         throw new Error('The path contains an invalid Windows path component.');
@@ -247,6 +192,7 @@
     function parseListing(text) {
       if (typeof text !== 'string') throw new Error('Invalid directory response: expected NDJSON.');
       const records = [];
+      const warnings = [];
       let ended = false;
       for (const line of text.split(/\r?\n/)) {
         if (!line.trim()) continue;
@@ -259,6 +205,17 @@
           ended = true;
           continue;
         }
+        if (record.type === 'error') {
+          const code = typeof record.code === 'string' && record.code ? record.code : 'unknown';
+          const message = typeof record.message === 'string' && record.message ? record.message : 'The listing did not complete.';
+          throw new Error('Directory listing aborted (' + code + '): ' + message);
+        }
+        if (record.type === 'warning') {
+          if (typeof record.code !== 'string' || !record.code || typeof record.path !== 'string' || !record.path) throw new Error('Invalid directory response: malformed warning record.');
+          normalizeDirectory(record.path);
+          warnings.push({ code: record.code, path: record.path, message: typeof record.message === 'string' ? record.message : '' });
+          continue;
+        }
         if (record.type !== undefined || !['file', 'directory'].includes(record.kind) ||
             typeof record.name !== 'string' || !record.name || /[\\/]/.test(record.name) ||
             record.name === '.' || record.name === '..' || !Number.isSafeInteger(record.size) || record.size < 0 ||
@@ -268,7 +225,47 @@
         records.push(record);
       }
       if (!ended) throw new Error('Incomplete directory response: missing final end record.');
+      records.warnings = warnings;
       return records;
+    }
+    function parseMutation(text, operation) {
+      if (typeof text !== 'string') throw new Error('Invalid ' + operation + ' response: expected NDJSON.');
+      const warnings = [];
+      let ended = null;
+      for (const line of text.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        if (ended) throw new Error('Invalid ' + operation + ' response: data after the end record.');
+        let record;
+        try { record = JSON.parse(line); } catch (_) { throw new Error('Invalid ' + operation + ' response: malformed NDJSON.'); }
+        if (!record || typeof record !== 'object' || Array.isArray(record)) throw new Error('Invalid ' + operation + ' response: expected a record.');
+        if (record.type === 'end') {
+          if (record.operation !== operation || !Number.isSafeInteger(record.entries) || record.entries < 0 ||
+              !Number.isSafeInteger(record.skipped) || record.skipped < 0 ||
+              !Number.isSafeInteger(record.bytes) || record.bytes < 0) throw new Error('Invalid ' + operation + ' response: malformed end record.');
+          ended = record;
+          continue;
+        }
+        if (record.type === 'error') {
+          const code = typeof record.code === 'string' && record.code ? record.code : 'unknown';
+          const message = typeof record.message === 'string' && record.message ? record.message : 'The ' + operation + ' did not complete.';
+          throw new Error(operation[0].toUpperCase() + operation.slice(1) + ' aborted (' + code + '): ' + message);
+        }
+        if (record.type === 'warning') {
+          if (typeof record.code !== 'string' || !record.code || typeof record.path !== 'string' || !record.path) throw new Error('Invalid ' + operation + ' response: malformed warning record.');
+          normalizeDirectory(record.path);
+          warnings.push({ code: record.code, path: record.path, message: typeof record.message === 'string' ? record.message : '' });
+          continue;
+        }
+        if (record.type === 'progress') {
+          if (!Number.isSafeInteger(record.entries) || record.entries < 0 || !Number.isSafeInteger(record.bytes) || record.bytes < 0) throw new Error('Invalid ' + operation + ' response: malformed progress record.');
+          continue;
+        }
+        throw new Error('Invalid ' + operation + ' response: malformed record.');
+      }
+      if (!ended) throw new Error('Incomplete ' + operation + ' response: missing final end record.');
+      if (ended.skipped !== warnings.length) throw new Error('Incomplete ' + operation + ' response: end skipped count does not match.');
+      ended.warnings = warnings;
+      return ended;
     }
     function previewKind(filename) {
       const extension = String(filename).toLowerCase().split('.').pop();
@@ -323,10 +320,18 @@
           return request('move', { source: normalizeDirectory(source), destination: normalizeDirectory(destination) }, signal);
         },
         async copy(source, destination, { signal } = {}) {
-          return request('copy', { source: normalizeDirectory(source), destination: normalizeDirectory(destination) }, signal);
+          const response = await request('copy', { source: normalizeDirectory(source), destination: normalizeDirectory(destination) }, signal);
+          return parseMutation(await response.text(), 'copy');
         },
         async recycle(path, { signal } = {}) {
-          return request('recycle', { source: normalizeDirectory(path) }, signal);
+          /* Batch-only API: a single item is a batch of one, and a per-item
+             failure arrives as HTTP 200 with an error on the result. */
+          const response = await request('recycle', { paths: [normalizeDirectory(path)] }, signal);
+          const result = await response.json();
+          const item = result && Array.isArray(result.results) ? result.results[0] : null;
+          if (!item) throw new Error('Invalid recycle response.');
+          if (item.error) throw new Error('Recycle failed: ' + [item.error.code, item.error.message].filter(part => typeof part === 'string').join(': '));
+          return result;
         },
         async mkdir(path, { signal } = {}) {
           return request('mkdir', { path: normalizeDirectory(path) }, signal);
@@ -335,9 +340,7 @@
     }
 
     globalThis.PhotoOrganizer = {
-      normalizeDirectory, parentDirectory, childPath, parseListing, previewKind, createGateway,
-      positiveSeconds, readyIdleTimeoutSeconds, startKeepAlive,
-      KEEP_ALIVE_PATH, DEFAULT_IDLE_TIMEOUT_SECONDS
+      normalizeDirectory, parentDirectory, childPath, parseListing, parseMutation, previewKind, createGateway
     };
     if (typeof document === 'undefined') return;
     const byId = id => document.getElementById(id);
@@ -348,7 +351,6 @@
     const actionButtons = [byId('rename'), byId('move'), byId('copy'), byId('recycle')];
     const token = new URLSearchParams(location.hash.slice(1)).get('zhapp_token') || '';
     const gateway = createGateway(token);
-    startKeepAlive(readyIdleTimeoutSeconds());
     let currentDirectory = '', selected = null, selectedButton = null, busy = false;
     let listGeneration = 0, imageGeneration = 0, listController = null, imageController = null;
     const objectURLs = new Map();
@@ -496,7 +498,9 @@
           }); item.append(button); photos.append(item); makePhotoCard(record, imageControllerForList, imageGenerationForList);
         }
         if (!imageRecords.length) empty.hidden = false;
-        directoryStatus.textContent = records.length.toLocaleString() + ' entries · ' + imageRecords.length.toLocaleString() + ' photos.';
+        const skipped = records.warnings ? records.warnings.length : 0;
+        directoryStatus.textContent = records.length.toLocaleString() + ' entries · ' + imageRecords.length.toLocaleString() + ' photos' +
+          (skipped ? ' · ' + skipped + ' folder(s) skipped' : '') + '.';
         gridStatus.textContent = imageRecords.length ? imageRecords.length.toLocaleString() + ' image thumbnails.' : 'No raster images in this directory.';
       } catch (error) {
         if (generation !== listGeneration) return;
@@ -516,7 +520,13 @@
       if (!askConfirmation(action, record.path, destination)) return;
       busy = true; setActions(); clearError(); selectionMeta.textContent = action + ' in progress…';
       try {
-        await gateway[operation](record.path, destination);
+        const result = await gateway[operation](record.path, destination);
+        /* A 200 copy can still skip the photo; only move/recycle return raw
+           responses, so a skipped count here always means an incomplete copy. */
+        if (result && Number.isSafeInteger(result.skipped) && result.skipped > 0) {
+          const first = result.warnings && result.warnings.length ? ' (' + result.warnings[0].code + ': ' + result.warnings[0].path + ')' : '';
+          throw new Error(action + ' incomplete: ' + result.skipped + ' skipped' + first + '.');
+        }
         await openDirectory(currentDirectory);
       } catch (error) {
         selectionMeta.textContent = action + ' failed. No automatic retry was made.'; showError(error);

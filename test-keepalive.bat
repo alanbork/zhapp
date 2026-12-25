@@ -6,7 +6,7 @@ set "IDLE_SECONDS=3600"
 set "EXPECTED_PING_SECONDS=1200"
 set "READY_FILE=%TEMP%\zhapp-keepalive-%RANDOM%-%RANDOM%.ready"
 if not exist "%~dp0zhapp.exe" (
-  echo zhapp.exe is missing. Build first with: build.bat -cZ
+  echo zhapp.exe is missing. Build first with: make.bat -cZ
   exit /b 1
 )
 echo Starting zhapp with a %IDLE_SECONDS%-second idle timeout...

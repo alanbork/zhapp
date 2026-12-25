@@ -1,4 +1,6 @@
+#include <windows.h>
 #include "resource.h"
+#include "build_count.h"
 
 #ifndef RT_MANIFEST
 #define RT_MANIFEST 24
@@ -9,3 +11,73 @@
 
 IDI_ZHAPP ICON "zhapp.ico"
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "zhapp.manifest"
+
+1 VERSIONINFO
+  FILEVERSION 0,5,0,0
+  PRODUCTVERSION 0,5,0,0
+  FILEFLAGSMASK 0x3fL
+  FILEFLAGS 0x0L
+  FILEOS 0x40004L
+  FILETYPE 0x1L
+  FILESUBTYPE 0x0L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "CompanyName", "zhapp\0"
+      VALUE "FileDescription", "zhapp local web app server\0"
+      VALUE "FileVersion", "0.5\0"
+      VALUE "InternalName", "zhapp\0"
+      VALUE "OriginalFilename", "zhapp.exe\0"
+      VALUE "ProductName", "zhapp\0"
+      VALUE "ProductVersion", "0.5\0"
+      VALUE "BuildCount", ZHAPP_BUILD_COUNT_STR "\0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// Launcher configuration dialog.
+//
+// Keep these IDs in sync with resource.h.  The permission prompt stays
+// code-generated in zhapp.cpp because its enable/disable state and folder
+// default are computed at runtime.
+//
+IDD_LAUNCHER_CONFIG DIALOGEX 10, 10, 450, 214
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_SETFONT
+CAPTION "zhapp configuration"
+FONT 9, "MS Shell Dlg"
+BEGIN
+    LTEXT           "zhapp opens a local file or archive as a desktop app in your browser. Choose which browser to use and how its window should look, then open a file or save your defaults for next time.",
+                    ID_LAUNCHER_INTRO, 8, 8, 434, 22
+    GROUPBOX        "Browser", -1, 8, 34, 434, 36
+    COMBOBOX        ID_LAUNCHER_BROWSER, 18, 47, 414, 80, CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL
+    GROUPBOX        "Windowing mode", -1, 8, 76, 230, 98
+    AUTORADIOBUTTON "Desktop window", ID_LAUNCHER_PRESENTATION_APP, 18, 90, 150, 11, WS_GROUP | WS_TABSTOP
+    LTEXT           "Standalone app window (no tabs or address bar); exits zhapp when closed.",
+                    ID_LAUNCHER_PRESENTATION_APP_DESC, 30, 102, 198, 22
+    AUTORADIOBUTTON "Browser window", ID_LAUNCHER_PRESENTATION_BROWSER, 18, 130, 150, 11, WS_TABSTOP
+    LTEXT           "Normal browser tab with address bar and toolbars; stays running in tray.",
+                    ID_LAUNCHER_PRESENTATION_BROWSER_DESC, 30, 142, 198, 22
+    GROUPBOX        "Window size", -1, 246, 76, 196, 98
+    AUTORADIOBUTTON "Maximized", ID_LAUNCHER_WINDOW_MAXIMIZED, 256, 90, 150, 11, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Full screen", ID_LAUNCHER_WINDOW_FULLSCREEN, 256, 108, 150, 11
+    AUTORADIOBUTTON "Manual size", ID_LAUNCHER_WINDOW_EXPLICIT, 256, 126, 150, 11
+    LTEXT           "Width:", ID_LAUNCHER_WIDTH_LABEL, 266, 146, 26, 10, WS_GROUP
+    EDITTEXT        ID_LAUNCHER_WIDTH, 293, 144, 42, 14, ES_AUTOHSCROLL | ES_NUMBER | WS_TABSTOP | WS_BORDER
+    LTEXT           "Height:", ID_LAUNCHER_HEIGHT_LABEL, 346, 146, 28, 10
+    EDITTEXT        ID_LAUNCHER_HEIGHT, 375, 144, 42, 14, ES_AUTOHSCROLL | ES_NUMBER | WS_TABSTOP | WS_BORDER
+    CONTROL         "", -1, "Static", SS_ETCHEDHORZ, 8, 182, 434, 1
+    PUSHBUTTON      "Register .zhapp/.happ...", ID_LAUNCHER_REGISTER, 8, 191, 118, 15, WS_GROUP | WS_TABSTOP
+    PUSHBUTTON      "Save defaults", ID_LAUNCHER_SAVE, 132, 191, 70, 15, WS_TABSTOP
+    DEFPUSHBUTTON   "Open file...", ID_LAUNCHER_OPEN, 314, 191, 66, 15, WS_TABSTOP
+    PUSHBUTTON      "Close", IDCANCEL, 386, 191, 56, 15, WS_TABSTOP
+END
+
+[EOF]

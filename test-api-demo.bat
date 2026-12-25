@@ -7,7 +7,7 @@ set "READY_FILE=%TEMP%\zhapp-api-demo-%RANDOM%-%RANDOM%.ready"
 set "FIXTURE_DIR=%TEMP%\zhapp-api-demo-files-%RANDOM%-%RANDOM%"
 
 if not exist "%PROJECT_DIR%zhapp.exe" (
-  echo zhapp.exe is missing. Build first with: build.bat -cZ
+  echo zhapp.exe is missing. Build first with: make.bat -cZ
   exit /b 1
 )
 if not exist "%PROJECT_DIR%examples\api-demo.html" (
@@ -37,7 +37,7 @@ echo Close the zhapp tray application when the manual check is complete.
 
 rem Let the native process create the authenticated launch URL, then open that
 rem URL from the ready file. This keeps the bearer token out of this script.
-start "" /b "%PROJECT_DIR%zhapp.exe" "%PROJECT_DIR%examples\api-demo.html" --fs-gateway --no-browser --port 0 --ready-file "%READY_FILE%"
+start "" /b "%PROJECT_DIR%zhapp.exe" "%PROJECT_DIR%examples\api-demo.html" --no-browser --port 0 --ready-file "%READY_FILE%"
 set /a waitSeconds=0
 :wait_ready
 if exist "%READY_FILE%" goto ready

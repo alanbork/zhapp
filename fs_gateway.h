@@ -17,13 +17,19 @@ public:
     enum PermissionAccess
     {
         PermissionRead = 1,
-        PermissionWrite = 2
+        PermissionWrite = 2,
+        /* Launching programs.  Only granted in ZHAPP_FILE_MANAGER builds. */
+        PermissionExec = 4
     };
 
     enum PermissionScope
     {
         PermissionFolder = 1,
-        PermissionAllFixedLocalDrives = 2
+        PermissionAllFixedLocalDrives = 2,
+        /* Every volume, including removable and network.  Only granted in
+           ZHAPP_FILE_MANAGER builds; older grants keep their fixed-only
+           meaning. */
+        PermissionAllDrives = 3
     };
 
     /*
@@ -61,6 +67,31 @@ public:
         PermissionGrant() : access(0), scope(0), folderUtf8(0) {}
     };
 
+    enum NativeDialogKind
+    {
+        NativeDialogOpenFile = 1,
+        NativeDialogSaveFile = 2,
+        NativeDialogPickFolder = 3
+    };
+
+    struct NativeDialogRequest
+    {
+        unsigned long kind;
+        const char *initialDirectoryUtf8;
+        const char *suggestedNameUtf8;
+        /* Optional NUL-separated UTF-8 label/pattern pairs.  The callback
+           owns no part of this buffer and may use it only during the call. */
+        const char *filterUtf8;
+        size_t filterUtf8Length;
+    };
+
+    /* Return true after copying one absolute UTF-8 selection into the caller's
+       buffer.  Return false for a normal user cancellation. */
+    typedef bool (*NativeDialogCallback)(void *context,
+                                         const NativeDialogRequest *request,
+                                         char *selectedPathUtf8,
+                                         size_t selectedPathCapacity);
+
     /* Return true only after filling grant.  A folder grant may cover the
        requested folder and its descendants; an all-fixed-drives grant is
        limited to local DRIVE_FIXED volumes.  Grants are persisted per user
@@ -75,7 +106,6 @@ public:
         unsigned long maxReadBytes;
         unsigned long maxWriteBytes;
         unsigned long maxListBytes;
-        unsigned long maxListEntries;
         unsigned long maxConcurrent;
         unsigned long ioTimeoutMs;
 
@@ -90,9 +120,18 @@ public:
     bool SetApplicationIdentity(const ApplicationIdentity *identity);
     /* The callback is made synchronously for a denied operation. */
     void SetPermissionCallback(PermissionCallback callback, void *context);
+    void SetNativeDialogCallback(NativeDialogCallback callback, void *context);
+    /* Absolute UTF-8 path of the one per-application storage file served
+       without a permission prompt at /__zhapp/storage.  The client never
+       supplies this path; the bearer token is still required. */
+    bool SetStoragePath(const char *pathUtf8);
     /* Checks or obtains a startup-declared grant for an absolute UTF-8 path. */
     bool RequestPermission(const char *pathUtf8, unsigned long access,
                            unsigned long scope);
+    /* Intersects every grant consulted this run with the mask; requests
+       outside it refuse without reaching the callback. A zero mask denies
+       everything; never calling this leaves grants unfiltered. */
+    void SetAllowedAccess(unsigned long access);
 
     /* Starts a 127.0.0.1 listener.  port == 0 requests an ephemeral port. */
     bool Start(const Options *options = 0);
